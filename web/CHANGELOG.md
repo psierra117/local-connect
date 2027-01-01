@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.5
+
+* **Updates from GitHub:** press "Check for updates" under Settings. It shows what is new and installs it if you agree. The update folder still works.
+
 ## 2027.1.4
 
 * **Transfer:** the overview and the settings show that the comma is sending and how much of it is done. The percentage needs the latest version of the fork.

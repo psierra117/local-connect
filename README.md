@@ -27,7 +27,7 @@ The pictures show made-up drives between made-up places. `tools/demo.py` shows t
 * **Statistics:** distance, engaged share, overrides, speeds, events, routes and records.
 * **Storage:** nothing is deleted unless you set a limit. Then the videos and large logs of the oldest minutes go first and the parts around bookmarks stay. The small logs stay as long as possible, so old drives keep their statistics and map.
 * **Transfer:** shows how far the device is with sending.
-* **Changelog:** under Settings. The server loads it from GitHub when you open it. That is the only thing it gets from the internet, and it works without.
+* **Changelog:** under Settings. The server loads it from GitHub when you open it. Apart from updates, that is the only thing it gets from the internet, and it works without.
 * The page is in English or German, like your browser. Speeds are in km/h.
 
 One server takes one device. If you pair a second one, its drives end up in the same folder.
@@ -78,13 +78,15 @@ If the search finds nothing, for example because the server is in another networ
 
 ## Update
 
-**With a button:** put the new version into the folder `LC_UPDATE` from `.env`, over the network share for example. The page then offers to install it. The server compares every file, tries the new version and restarts. If it doesn't stay up, the version before comes back. Drives, pairing and settings stay.
+**With a button:** press **Check for updates** under Settings. The server looks at the branch `main` of this repository, only when you press it. If there is a new version, the page shows what has changed and offers to install it. The server compares every file, tries the new version and restarts. If it doesn't stay up, the version before comes back. Drives, pairing and settings stay.
 
-Whoever can write to that folder decides what the server runs, so only share it with people you trust.
+**Without internet:** put the new version into the folder `LC_UPDATE` from `.env`, over the network share for example. The page then offers it in the same way.
+
+Whoever can write to this repository or to that folder decides what the server runs, so only share the folder with people you trust.
 
 **By hand:** `git pull && docker compose up -d --build`
 
-The button can't change the container itself. If a version needs that, the page says so and the second way is needed.
+The button can't change the container itself. If a version needs that, the page says so and it has to be done by hand.
 
 ## Good to know
 
@@ -107,7 +109,7 @@ Then open `https://127.0.0.1:8448`, user `demo`, password `demo-demo`. It makes 
 
 `FORK=/path/to/openpilot tests/run.sh` tests the server with the real client of the fork. It needs Python 3.12 or newer, pytest, pycapnp, zstandard, ffmpeg and openssl. Without `FORK` only the update and the texts are tested.
 
-Before a release: raise the number in `VERSION` and run `python3 update.py`. Raise `IMAGE` if the `Dockerfile` or `start.py` has changed.
+Before a release: raise the number in `VERSION`, describe it in `web/CHANGELOG.md` and run `python3 update.py`. Raise `IMAGE` if the `Dockerfile` or `start.py` has changed.
 
 ## License
 

@@ -245,6 +245,10 @@ class Changelog:
     self._own, self._lock = own, threading.Lock()
     self._text, self._next = "", -1e9
 
+  def forget(self) -> None:
+    with self._lock:
+      self._next = -1e9
+
   def read(self) -> dict:
     with self._lock:
       if time.monotonic() >= self._next:
@@ -780,7 +784,7 @@ class Handler(BaseHTTPRequestHandler):
     return {"used": used, "kept": sum(size for f, (size, _) in minutes.items() if store.key(f) in kept), "free": store.free(), "limit": limit,
             "min_free": store.min_free, "paired": bool(devices.confirmed), "map": self.server.map_file is not None, "token": self.server.token,
             "received": store.received or None, "sync": store.transfer.state(), "pairing_open": devices.open_for(),
-            "version": update.text(HERE), "user": self.user, "users": self.server.users.names(), "update": update.available(self.server.updates, HERE) if self.server.updates else None,
+            "version": update.text(HERE), "user": self.user, "users": self.server.users.names(), "update": self.server.offer(),
             "pending": [{"id": k, "code": p["code"], "from": p["from"]} for k, p in list(devices.pending.items()) if now - p["at"] < PENDING_S]}
 
   def _change(self, path: str) -> None:
@@ -800,10 +804,14 @@ class Handler(BaseHTTPRequestHandler):
         self.server.devices.decide(str(data["id"]), data["allow"] is True)
       elif path == "/api/pairing":
         self.server.devices.open(data["open"] is True)
+      elif path == "/api/search":
+        if not self.server.search():
+          raise Refuse(502)
       elif path == "/api/update":
-        if self.server.updates is None or not (found := update.available(self.server.updates, HERE)) or found["rebuild"]:
+        source = self.server.update_source()
+        if source is None or update.available(source, HERE)["rebuild"]:
           raise Refuse(404)
-        if not update.install(self.server.updates, self.server.config):
+        if not update.install(source, self.server.config):
           raise Refuse(422)
         threading.Thread(target=self.server.restart, daemon=True).start()
       elif path == "/api/keep":
@@ -839,7 +847,9 @@ class Server(ThreadingHTTPServer):
 
   def __init__(self, address, config: Path, data: Path, password: str, min_free: int, map_file: Path | None = None, updates: Path | None = None):
     self.password, self.token = password, secrets.token_hex(16)
-    self.config, self.updates = config, updates
+    self.config, self.updates, self.download, self._searching = config, updates, config / "download", threading.Lock()
+    if not update.available(self.download, HERE):  # installed by now
+      shutil.rmtree(self.download, ignore_errors=True)
     cert, key = make_certificate(config)
     self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     self._tls.load_cert_chain(cert, key)
@@ -864,6 +874,27 @@ class Server(ThreadingHTTPServer):
     self.store.thinned = self.videos.forget
     threading.Thread(target=self.analyst.catch_up, args=(sorted((f for f in self.store.minutes if f.name.isdecimal()), reverse=True),), daemon=True).start()
     super().__init__(address, Handler)
+
+  def update_source(self) -> Path | None:
+    """Where the newest version is, from GitHub or in the update folder. None if there is nothing new"""
+    found = [s for s in (self.download, self.updates) if s is not None and update.available(s, HERE)]
+    return max(found, key=update.version, default=None)
+
+  def offer(self) -> dict | None:
+    source = self.update_source()
+    found = update.available(source, HERE) if source else None
+    return found | {"changes": update.changes(source, HERE)} if found else None
+
+  def search(self) -> bool:
+    """Only when somebody presses the button"""
+    with self._searching:
+      try:
+        update.download(self.download)
+      except (OSError, ValueError) as e:
+        print(f"Search for updates: {type(e).__name__}", file=sys.stderr, flush=True)
+        return False
+      self.changelog.forget()
+      return True
 
   def restart(self) -> None:
     """start.py then starts the installed version. An interrupted file goes on where it stopped"""

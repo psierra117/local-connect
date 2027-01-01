@@ -386,7 +386,8 @@ const asking = () => status.pending.map(p => `<div class="card ask"><h2>${T.askT
   <div class="tools"><button class="btn main" data-allow="${esc(p.id)}">${T.askYes}</button><button class="btn" data-deny="${esc(p.id)}">${T.askNo}</button></div></div>`).join("");
 const pairing = () => status.pairing_open ? `<p>${T.pairSearch(Math.ceil(status.pairing_open / 60))}</p><ol class="steps">${T.pairSteps.map(s => `<li>${s}</li>`).join("")}</ol><div class="tools"><button class="btn" data-pair="">${T.pairClose}</button></div>`
   : `<p class="soft">${T.pairText}</p><div class="tools"><button class="btn ${status.paired ? "" : "main"}" data-pair="1">${status.paired ? T.pairAgain : T.pairOpen}</button></div>`;
-const updating = () => status.update ? `<div class="card ask"><h2>${T.updateTitle(esc(status.update.version))}</h2><p class="soft">${status.update.rebuild ? T.updateRebuild : T.updateText}</p>${status.update.rebuild ? "" : `<div class="tools"><button class="btn main" data-update>${T.updateDo}</button></div>`}</div>` : "";
+const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"), points = rows => `<ul class="points">${rows.map(p => `<li>${inline(p)}</li>`).join("")}</ul>`;
+const updating = () => status.update ? `<div class="card ask"><h2>${T.updateTitle(esc(status.update.version))}</h2>${(status.update.changes || []).map(c => points(c.points)).join("")}<p class="soft">${status.update.rebuild ? T.updateRebuild : T.updateText}</p>${status.update.rebuild ? "" : `<div class="tools"><button class="btn main" data-update>${T.updateDo}</button></div>`}</div>` : "";
 // How far the transfer is. Kept up to date in place, because drawing the whole page again would disturb
 const syncBox = () => '<div data-sync hidden></div>';
 function showSync() {
@@ -410,7 +411,7 @@ function renderMore() {
       <input type="range" id="limit" min="0" max="${top}" step="${top > 1000 ? 10 : 1}" value="${Math.round(s.limit / 1e9)}">
       <p class="soft">${T.limitNote(num(s.min_free / 1e9, 0))}</p>
       <div class="tools" style="margin-top:16px"><button class="btn main" data-limit disabled>${T.apply}</button></div></div>
-    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a></p></div>`;
+    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<div class="card"><h2>${T.updates}</h2><p class="soft">${T.updatesText}</p><div class="tools" style="margin-top:14px"><button class="btn" data-search>${T.search}</button></div></div><p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a></p></div>`;
   $("#limit").oninput = e => { $("#limit-text").textContent = label(+e.target.value); $("[data-limit]").disabled = +e.target.value === Math.round(status.limit / 1e9); };
 }
 // The changelog is written in Markdown: a headline for each version and its points
@@ -418,10 +419,10 @@ const order = v => v.split(".").reduce((a, n) => a * 1000 + +n, 0);
 const renderLog = attempt(async () => {
   const box = $("#log"), head = `<header class="head"><a class="iconb back" href="#/settings" aria-label="${T.settings}">${icon("back")}</a><h1>${T.changelog}</h1></header>`;
   box.innerHTML = `<div class="sheet log">${head}<p class="soft">${T.loading}</p></div>`;
-  const log = await api("/api/changelog"), inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const log = await api("/api/changelog");
   const cards = log.text.split(/^## /m).slice(1).map(part => {
-    const [title, ...lines] = part.trim().split("\n"), v = title.trim(), now = v === status.version, points = lines.filter(l => l.startsWith("* ")).map(l => `<li>${inline(l.slice(2))}</li>`).join("");
-    return `<div class="card"><div class="heading"><h2>${esc(v)}</h2>${now ? `<span class="tag">${T.installed}</span>` : order(v) > order(status.version) ? `<span class="tag">${T.newer}</span>` : ""}</div><ul>${points}</ul></div>`;
+    const [title, ...lines] = part.trim().split("\n"), v = title.trim(), now = v === status.version, rows = lines.filter(l => l.startsWith("* ")).map(l => l.slice(2));
+    return `<div class="card"><div class="heading"><h2>${esc(v)}</h2>${now ? `<span class="tag">${T.installed}</span>` : order(v) > order(status.version) ? `<span class="tag">${T.newer}</span>` : ""}</div>${points(rows)}</div>`;
   }).join("");
   box.innerHTML = `<div class="sheet log">${head}${cards}<p class="soft small">${log.github ? T.logGithub : T.logOwn}</p></div>`;
 });
@@ -430,6 +431,12 @@ const change = attempt(async e => {
   if (b.dataset.stats) { setRange(b.dataset.stats); return renderPage(); }
   if (b.dataset.user) return userForm(b.dataset.user, b.dataset.name);
   if ("logout" in b.dataset) { await api("/api/logout", {}); return location.reload(); }
+  if ("search" in b.dataset) {
+    b.disabled = true; b.textContent = T.searching;
+    try { await api("/api/search", {}); } catch { renderPage(); throw new Error(T.searchFailed); }
+    await refresh(); renderPage(); toast(status.update ? T.updateTitle(status.update.version) : T.newest);
+    if (status.update) { scrollTo(0, 0); $("#more").scrollTop = 0; } return;
+  }
   if ("update" in b.dataset) {
     const wanted = status.update.version; b.disabled = true; b.textContent = T.updating;
     try { await api("/api/update", {}); } catch (e) { await refresh(); renderPage(); throw new Error(T.updateFailed); }

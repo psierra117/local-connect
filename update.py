@@ -1,14 +1,20 @@
-"""Updates from a folder: copy a new version there and press the button on the page.
+"""Updates from GitHub, or from a folder: copy a new version there. Then press the button on the page.
 
 MANIFEST lists every file with its hash, so a half-copied version is never installed."""
 import hashlib
+import http.client
+import io
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path, PurePosixPath
 
 RESTART = 75  # exit code: start again, maybe with another version
+ARCHIVE = "https://codeload.github.com/psierra117/local-connect/zip/refs/heads/main"
+MAX_ARCHIVE, MAX_UNPACKED, TIMEOUT_S = 20_000_000, 60_000_000, 20
 TOP = {"VERSION", "IMAGE", "schema", "web"}
 
 
@@ -48,6 +54,54 @@ def available(source: Path, current: Path) -> dict | None:
   except OSError:
     return None  # still being copied
   return {"version": text(source), "rebuild": not same}
+
+
+def changes(source: Path, current: Path) -> list[dict]:
+  """The points of the changelog for every version after the current one"""
+  try:
+    text = (source / "web/CHANGELOG.md").read_text()
+  except (OSError, ValueError):
+    return []
+  out = []
+  for part in ("\n" + text).split("\n## ")[1:]:
+    title, *lines = part.splitlines()
+    try:
+      newer = tuple(int(n) for n in title.split(".")) > version(current)
+    except ValueError:
+      continue
+    if newer:
+      out.append({"version": title, "points": [line[2:] for line in lines if line.startswith("* ")]})
+  return out
+
+
+def download(folder: Path) -> None:
+  """The latest version on GitHub as a folder to install from. Takes the place of what was there. OSError or ValueError if it doesn't work"""
+  new = folder.with_name(f"{folder.name}.new")
+  shutil.rmtree(new, ignore_errors=True)
+  try:
+    with urllib.request.urlopen(urllib.request.Request(ARCHIVE, headers={"User-Agent": "local-connect"}), timeout=TIMEOUT_S) as r:
+      data = r.read(MAX_ARCHIVE + 1)
+    if len(data) > MAX_ARCHIVE:
+      raise ValueError("too large")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+      size = 0
+      for entry in archive.infolist():
+        path = PurePosixPath(*PurePosixPath(entry.filename).parts[1:])  # without the folder everything is in
+        if entry.is_dir() or not path.parts or not (belongs(path.parts[0]) or path.name == "MANIFEST"):
+          continue
+        size += entry.file_size
+        if ".." in path.parts or size > MAX_UNPACKED:
+          raise ValueError("not a version")
+        (new / path).parent.mkdir(parents=True, exist_ok=True)
+        (new / path).write_bytes(archive.read(entry))
+    if not version(new) or not (new / "MANIFEST").is_file():
+      raise ValueError("not a version")
+    shutil.rmtree(folder, ignore_errors=True)
+    new.rename(folder)
+  except (zipfile.BadZipFile, NotImplementedError, RuntimeError, http.client.HTTPException) as e:
+    raise ValueError("broken") from e
+  finally:
+    shutil.rmtree(new, ignore_errors=True)
 
 
 def base() -> Path:
