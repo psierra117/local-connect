@@ -1,7 +1,9 @@
 """Puts the analysed minutes together as drives and prepares videos (only repackaged, never re-encoded)"""
 import itertools
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -14,6 +16,7 @@ from analysis import OFF, ON, OVERRIDE
 CAMERAS = {"q": "qcamera.ts", "f": "fcamera.hevc", "e": "ecamera.hevc", "d": "dcamera.hevc"}
 LOG_FILES = ("qlog.zst", "rlog.zst")
 CACHE_BYTES = 3 * 10 ** 9
+NUMBERED = re.compile(r"[0-9a-f]{8}--")
 MAX_CLIP_S = 900
 REPEATS = {"curve": 10., "junction": 10., "offer": 5., "limit": 5., "warning": 5., "critical": 5.}
 
@@ -75,23 +78,89 @@ class Analyst:
       pass
 
 
+# How long a sign counts that the camera has read, as on the device's screen (speed_limit_ahead.py in the fork)
+HOLD_MOTORWAY_M, HOLD_COUNTRY_M, HOLD_TOWN_M, TOWN_LIMIT = 1200., 800., 300., 50
+SECOND_SIGN_S = 8.  # the lower one of two signs
+MOTORWAY = re.compile(r"A ?\d")
+TURN = math.radians(45)  # onto another road: the sign was for the old one
+HEADING_M = 10.
+
+
+def headings(track: list) -> list:
+  """[t, direction], each time the car has moved far enough"""
+  out, last = [], track[0] if track else None
+  for p in track:
+    east, north = (p[2] - last[2]) * math.cos(math.radians(p[1])) * 111_320, (p[1] - last[1]) * 111_320
+    if math.hypot(east, north) > HEADING_M:
+      out.append([p[0], math.atan2(east, north)])
+      last = p
+  return out
+
+
+def camera_limits(signs: list[dict], speed: list, roads: list, track: list) -> list:
+  """[t, limit] each time it changes, 0: none. Until another sign, its end, the driven distance or a turn"""
+  out, directions = [[0., 0]], headings(track)
+  shown, second, second_until = None, 0, 0.
+  driven = direction = now = 0.
+  road = sign_road = ""
+  i = r = h = 0
+  before = 0.
+  for row in speed:
+    t, step = row[0], row[1] / 3.6 * min(row[0] - before, 2.)
+    before = t
+    driven += step
+    while r < len(roads) and roads[r][0] <= t:
+      road, r = roads[r][1], r + 1
+    while h < len(directions) and directions[h][0] <= t:
+      now, h = directions[h][1], h + 1
+    while i < len(signs) and signs[i]["t"] <= t:
+      s, i = signs[i], i + 1
+      if {"other_lane", "implausible"} & set(s["notes"]):
+        continue
+      if s["sign"] == "end":
+        shown, second = None, 0
+      elif s["limit"] and s.get("second"):
+        second, second_until = s["limit"], t + SECOND_SIGN_S
+      elif s["limit"]:
+        shown, second, driven, direction, sign_road = s, 0, 0., now, road
+    if shown is not None:
+      hold = HOLD_MOTORWAY_M if MOTORWAY.match(road) else HOLD_TOWN_M if shown["limit"] <= TOWN_LIMIT else HOLD_COUNTRY_M
+      if shown.get("valid_m"):
+        hold = min(hold, 1.1 * shown["valid_m"] + 30.)
+      turned = abs(math.remainder(now - direction, 2 * math.pi))
+      if driven > hold or (road != sign_road and turned > TURN):
+        shown = None
+    limit = second if second and t < second_until else shown["limit"] if shown else 0
+    if out[-1][1] != limit:
+      out.append([t, limit])
+  return out
+
+
 PAUSE = 2.  # s
 SPEED_STEP, SPEED_STEPS, STANDING = 10, 20, 1.  # km/h
 
 
 def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
   """parts: minute, size, time stamp, analysis. From here on times count from the first minute there is"""
-  minutes, speed, states, track, events = [], [], [], [], []
+  minutes, speed, states, track, events, limits, roads = [], [], [], [], [], [], []
   offset = dist = 0.
   start, seen, last = None, set(), {}
+  # A device without a battery for its clock starts with a wrong date. GPS tells it, often only after a few minutes
+  clocks = [(a["start"] - a["mono"], a.get("gps", False)) for *_, a in parts if a.get("start") and "mono" in a]
+  timed = any(gps for _, gps in clocks)
+  clock = next((c for c, gps in clocks if gps), clocks[-1][0] if clocks else None)
   for number, size, stamp, a in parts:
     length = a.get("length") or 60.
-    begin = a.get("start") or stamp - length
+    begin = a["mono"] + clock if clock is not None and "mono" in a else minutes[-1]["start"] + minutes[-1]["length"] if timed and minutes else a.get("start") or stamp - length
     start = begin if start is None else start
     minutes.append({"n": number, "t": round(offset, 2), "length": length, "start": begin, "size": size, "ready": bool(a.get("length")),
                     "failed": a.get("tries", 0) >= analysis.TRIES})
     speed += [[round(offset + s[0], 2), *s[1:]] for s in a.get("speed", [])]
     track += [[round(offset + s[0], 2), *s[1:]] for s in a.get("track", [])]
+    for t, limit in a.get("map") or [[0., 0]]:
+      if not limits or limits[-1][1] != limit:
+        limits.append([round(offset + t, 2), limit])
+    roads += [[offset + t, road] for t, road in a.get("roads", [])]
     if not states:
       states.append([0., OFF])
     for t, state in a.get("states") or [[0., OFF]]:
@@ -116,7 +185,8 @@ def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
   ends = [s[0] for s in states[1:]] + [offset]
   times = {s: round(sum(e - b for (b, x), e in zip(states, ends, strict=True) if x == s), 1) for s in (OFF, ON, OVERRIDE)}
   stops = sum(a[1] != OFF and b[1] == OFF for a, b in itertools.pairwise(states))
-  return {"start": start, "end": minutes[-1]["start"] + minutes[-1]["length"], "length": round(offset, 1), "dist": round(dist), "minutes": minutes,
+  camera = camera_limits([e for e in events if e["kind"] == "sign"], speed, roads, track) if any(a.get("camera") for *_, a in parts) else None
+  return {"timed": timed, "map": limits, "camera": camera, "start": start, "end": minutes[-1]["start"] + minutes[-1]["length"], "length": round(offset, 1), "dist": round(dist), "minutes": minutes,
           "speed": speed, "states": states, "track": track, "events": events,
           "engaged_s": times[ON], "override_s": times[OVERRIDE], "off_s": times[OFF],
           "overrides": count_overrides(states, offset), "disengages": stops,
@@ -173,6 +243,21 @@ def coarse(states: list, length: float, parts: int = 160) -> list:
   return out
 
 
+def in_order(drives: list[dict]) -> dict[str, float]:
+  """Better starts for drives without GPS: if the device's clock contradicts the numbers of the drives, they belong right after the one before"""
+  out: dict[str, float] = {}
+  numbered = sorted((d for d in drives if NUMBERED.match(d["name"])), key=lambda d: d["name"])
+  after = None  # the end of the drive before
+  for i, d in enumerate(numbered):
+    start = d["start"]
+    if not d["timed"]:
+      before = next((n["start"] for n in numbered[i + 1:] if n["timed"]), math.inf)
+      if after is not None and not after <= start <= before and after <= before:
+        start = out[d["name"]] = after + 1.
+    after = start + d["length"]
+  return out
+
+
 class Drives:
   def __init__(self, store, analyst: Analyst, place):
     self._store, self._analyst, self._place = store, analyst, place
@@ -196,19 +281,23 @@ class Drives:
     return drive
 
   def summaries(self) -> list[dict]:
-    out, kept, all_parts = [], self._store.kept, self._parts()
+    out, stamps, kept, all_parts = [], {}, self._store.kept, self._parts()
     for name, parts in all_parts.items():
-      stamp = self._stamp(parts)
+      stamp = stamps[name] = self._stamp(parts)
       if name not in self._summaries or self._summaries[name][0] != stamp:
         drive = self._combined(parts)
-        short = {k: drive[k] for k in ("start", "end", "length", "dist", "engaged_s", "override_s", "alerts", "from", "to")}
+        short = {k: drive[k] for k in ("start", "end", "timed", "length", "dist", "engaged_s", "override_s", "alerts", "from", "to")}
         ready = all(m["ready"] or m["failed"] or not any((p[1] / f).exists() for f in LOG_FILES) for m, p in zip(drive["minutes"], parts, strict=True))
         short |= {"name": name, "states": coarse(drive["states"], drive["length"]), "minutes": len(parts), "size": sum(p[2] for p in parts),
-                  "ready": ready, "version": str(hash(stamp)), "totals": totals(drive)}
+                  "ready": ready, "totals": totals(drive)}
         films = [p[0] for p in parts if (p[1] / CAMERAS["q"]).exists()]
         short["cover"] = films[len(films) // 2] if films else None  # the picture on the overview
         self._summaries[name] = stamp, short
       out.append(self._summaries[name][1] | {"kept": sum(f"{name}/{p[0]}" in kept for p in parts)})
+    better = in_order(out)
+    for d in out:
+      start = better.get(d["name"], d["start"])
+      d |= {"start": start, "end": d["end"] + start - d["start"], "version": str(hash((stamps[d["name"]], start)))}
     self._summaries = {n: s for n, s in self._summaries.items() if n in all_parts}
     return sorted(out, key=lambda d: d["start"], reverse=True)
 
@@ -216,14 +305,19 @@ class Drives:
     parts = self._parts().get(name)
     if not parts:
       return None
-    version = str(hash(self._stamp(parts)))
     drive = self._combined(parts)
+    found = next((d for d in self.summaries() if d["name"] == name), None)
+    if found is None:  # deleted meanwhile
+      return None
+    later = found["start"] - drive["start"]
+    drive |= {"start": drive["start"] + later, "end": drive["end"] + later}
     for m, (number, folder, _, _) in zip(drive["minutes"], parts, strict=True):
       files = {f.name: f.stat().st_size for f in os.scandir(folder) if f.is_file(follow_symlinks=False) and not f.name.endswith(".part")}
+      m["start"] += later
       m["kept"] = f"{name}/{number}" in self._store.kept
       m["cameras"] = [c for c, file in CAMERAS.items() if file in files]
       m["files"] = sorted(files.items())
-    return drive | {"name": name, "version": version}
+    return drive | {"name": name, "version": found["version"]}
 
 
 class Videos:

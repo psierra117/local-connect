@@ -306,3 +306,78 @@ def test_users_and_sessions(tmp_path):
   ben = door(addr, "/api/login", name="ben", password="another-one")[1]; assert ok(ben) and do(action="remove", name="Ben") == 200 and not ok(ben) and door(addr, "/api/login", name="ben", password="another-one")[0] == 403
   assert web(addr, "POST", "/api/logout", b"{}", session=me2, **{"X-Token": s.token})[0] == 200 and not ok(me2) and ok(True)
   s.users._sessions = {k: v | {"until": 1} for k, v in s.users._sessions.items()}; assert not ok(True)
+
+def minute(**k): return {"v": 0, "length": 60., "dist": 1000., "speed": [[t/2, 72, 0, 0] for t in range(120)], "states": [[0, 1]], "track": [], "events": []} | k
+
+def test_gps_corrects_the_clock_of_the_whole_drive():
+  import drives
+  wrong, right = 1_790_000_000., 1_798_000_000.
+  a = [minute(mono=100., start=wrong, gps=False), minute(mono=160., start=right+60, gps=True), minute(mono=220., start=wrong+120, gps=False)]
+  d = drives.combine([(n, 1, 5., m) for n, m in enumerate(a)])
+  assert d["timed"] and [m["start"] for m in d["minutes"]] == [right, right+60, right+120] and d["end"] == right+180 and d["dist"] == 3000
+
+def test_drives_without_gps_follow_their_numbers():
+  import drives
+  def d(n, start, timed): return {"name": f"{n:08x}--a", "start": start, "timed": timed, "length": 60.}
+  rows = [d(1, 1000., True), d(2, 50., False), d(3, 50., False), d(4, 5000., True), d(5, 5500., False), d(6, 9999., False), d(7, 6000., True)]
+  assert drives.in_order(rows[::-1]) == {"00000002--a": 1061., "00000003--a": 1122., "00000006--a": 5561.}
+  assert drives.in_order([d(1, 50., False), d(2, 1000., True)]) == {}     # nothing before it
+
+def test_camera_limit_ends():
+  import drives
+  def sign(t, limit=50, kind="limit", notes=(), **k): return {"t": t, "kind": "sign", "limit": limit, "sign": kind, "notes": list(notes), **k}
+  speed = [[t/2, 72, 0, 0] for t in range(400)]                           # 20 m/s
+  def run(*signs, roads=(), track=()): return drives.camera_limits(list(signs), speed, list(roads), list(track))
+  assert run(sign(10)) == [[0., 0], [10., 50], [25.5, 0]]                  # 300 m in town, also into the next minute
+  assert run(sign(10, 80)) == [[0., 0], [10., 80], [50.5, 0]] and run(sign(10, 80), roads=[[0, "A 9"]])[-1] == [70.5, 0]
+  assert run(sign(10, 80), sign(20, 0, "end")) == [[0., 0], [10., 80], [20., 0]] and run(sign(10, 80), sign(20, 60))[2] == [20., 60]
+  assert run(sign(10, notes=["other_lane"])) == run(sign(10, notes=["implausible"])) == [[0., 0]] and run(sign(10, 80, valid_m=100))[-1] == [17.5, 0]
+  assert run(sign(10, 80), sign(10, 30, second=True))[1:3] == [[10., 30], [18., 80]]
+  bend = [[t, t*2e-4, 0.] for t in range(20)] + [[t, 20*2e-4, (t-19)*2e-4] for t in range(20, 60)]
+  assert run(sign(10, 80), roads=[[0, "a"], [20, "b"]], track=bend)[-1][0] < 23 and run(sign(10, 80), track=bend)[-1] == [50.5, 0]
+
+def test_camera_only_if_the_device_has_it():
+  import drives
+  d = drives.combine([(0, 1, 0., minute(map=[[0, 50]])), (1, 1, 0., minute(map=[[0, 50], [30, -1]]))])
+  assert d["camera"] is None and d["map"] == [[0., 50], [90., -1]]
+  assert drives.combine([(0, 1, 0., minute(camera=True))])["camera"] == [[0., 0]]
+
+def test_new_signals_in_the_log(tmp_path):
+  import subprocess, zstandard
+  from openpilot.cereal import messaging
+  def message(kind, t, size=None):
+    m = messaging.new_message(kind, size) if size else messaging.new_message(kind); m.logMonoTime = int(t*1e9); return m
+  out = []
+  for i in range(100):
+    t = 100 + i/10; m = message("sendcan", t, 2)
+    for c, (address, dat) in zip(m.sendcan, ((290, bytes(8)), (302, bytes([0, 0, 0, 2 if 20 <= i < 60 else 0, 0, 0, 0, 0])))): c.address, c.dat, c.src = address, dat, 0
+    out.append(m)
+  m = messaging.new_message(None); m.logMonoTime = int(101e9)
+  m.customReservedRawData0 = json.dumps({"v": 1, "signs": [{"id": 1, "t": 100., "kind": "limit", "limit": 70, "length": 200}]}).encode(); out.append(m)
+  for t, limit in ((100.5, 50), (101.5, 50), (102.5, 300)):
+    m = message("liveMapDataSP", t); m.liveMapDataSP.speedLimitValid, m.liveMapDataSP.speedLimit, m.liveMapDataSP.roadName = True, limit/3.6, "x"; out.append(m)
+  f = tmp_path/"rlog.zst"; f.write_bytes(zstandard.compress(b"".join(m.to_bytes() for m in sorted(out, key=lambda m: m.logMonoTime))))
+  # in its own process: it has its own copy of the message definitions
+  a = json.loads(subprocess.run([sys.executable, "-c", "import json, pathlib, sys, analysis; print(json.dumps(analysis.analyse(pathlib.Path(sys.argv[1]))))", str(tmp_path)],
+                                cwd=Path(__file__).parents[1], capture_output=True, text=True, check=True).stdout); coast, sign = (next(e for e in a["events"] if e["kind"] == k) for k in ("coast", "sign"))
+  assert coast["seconds"] == 4 and sign["valid_m"] == 200 and a["camera"] and a["map"] == [[.5, 50], [2.5, -1]] and a["roads"] == [[.5, "x"]] and not a["gps"]
+
+def test_changelog(tmp_path, monkeypatch):
+  s, addr = start(tmp_path); read = lambda: json.loads(web(addr, path="/api/changelog")[1]); own = (S.WEB/"CHANGELOG.md").read_text()
+  assert f"## {(S.HERE/'VERSION').read_text().strip()}\n" in own and web(addr, path="/api/changelog", session=None)[0] == 401
+  monkeypatch.setattr(S.Changelog, "RETRY_S", 0); monkeypatch.setattr(S.Changelog, "URL", "https://127.0.0.1:1/x"); assert read() == {"text": own, "github": False}
+  there = tmp_path/"c.md"; there.write_text("## 9999.1.1\n* x"); monkeypatch.setattr(S.Changelog, "URL", there.as_uri()); assert read() == {"text": "## 9999.1.1\n* x", "github": True}
+  there.unlink(); assert read()["github"]   # asked once an hour
+
+def test_progress(tmp_path, monkeypatch):
+  s, addr = start(tmp_path); p, c = paired(s, addr); sync = lambda: status(addr)["sync"]
+  assert sync() is None
+  c.progress(2, 4_000_000); assert sync() == {"active": True, "left": 4_000_000, "done": 0, "files": 2}
+  f = tmp_path/"f"; f.write_bytes(os.urandom(3_000_000)); c.upload("00000001--ab--1", "a.hevc", str(f))
+  assert sync()["done"] == 3_000_000 and sync()["left"] == 1_000_000
+  c.progress(1, 1_000_000); assert sync()["done"] == 3_000_000 and sync()["files"] == 1
+  monkeypatch.setattr(S.Transfer, "ACTIVE_S", -1); assert sync()["active"] is False; monkeypatch.undo()
+  c.progress(0, 0); assert sync() is None
+  c.progress(1, 5); assert sync()["done"] == 0
+  assert web(addr, "POST", "/v1/progress?files=1&bytes=1")[0] == 401
+  auth = {"Authorization": "Bearer "+p["key"]}; assert web(addr, "POST", "/v1/progress?files=-1&bytes=x", **auth)[0] == 400

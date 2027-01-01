@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = 5
+VERSION = 6
 TRIES = 2
 HIGHEST_SIGN = 130  # km/h, a higher value stands for "no speed limit"
 FPS = 20
@@ -78,6 +78,7 @@ def small_log(path: Path) -> dict:
   limit = target = setting = 0
   source = ""
   speed, states, events = [], [], []
+  limits, roads = [], []  # the map's limit (-1: none, the end of all limits) and the road, each time they change
   raw, fused = [], []
   dist = 0.
   v_last = None
@@ -143,6 +144,14 @@ def small_log(path: Path) -> dict:
         event(t, "limit", limit=limit, upto=target, source=source)
       if edges["fast"].begins("speedLimitTooFast" in names, t):
         event(t, "warning", code="too_fast")
+    elif kind == "liveMapDataSP":
+      m = e.liveMapDataSP
+      here = kmh(m.speedLimit) if m.speedLimitValid else 0
+      here = -1 if here > HIGHEST_SIGN else here
+      if not limits or limits[-1][1] != here:
+        limits.append([t, here])
+      if m.roadName and (not roads or roads[-1][1] != m.roadName):
+        roads.append([t, m.roadName])
     elif kind == "userBookmark":
       event(t, "bookmark")
   if first is None:
@@ -156,18 +165,21 @@ def small_log(path: Path) -> dict:
     return [[round(min(max(i[0] - start, 0.), length), 2), *i[1:]] for i in items]
   for e in events:
     e["t"] = round(min(max(e["t"] - start, 0.), length), 2)
-  wall = wall_gps if wall_gps is not None and wall_gps + start > 1.7e9 else wall_clock
-  return {"mono": start, "start": round(start + wall, 1) if wall is not None else None, "length": round(length, 2), "dist": round(dist, 1),
-          "speed": rel(speed), "states": rel(states), "track": [[t, round(a, 6), round(o, 6)] for t, a, o in rel(track)], "events": events}
+  gps = wall_gps is not None and wall_gps + start > 1.7e9
+  wall = wall_gps if gps else wall_clock
+  return {"mono": start, "start": round(start + wall, 1) if wall is not None else None, "gps": gps, "length": round(length, 2), "dist": round(dist, 1),
+          "speed": rel(speed), "states": rel(states), "map": rel(limits), "roads": rel(roads),
+          "track": [[t, round(a, 6), round(o, 6)] for t, a, o in rel(track)], "events": events}
 
 
 SIGN_NOTES = ("uncertain", "implausible", "other_lane", "wet", "time")
 
 
-def large_log(path: Path, start: float, length: float) -> list[dict]:
-  """Signs seen by the camera and coasting are only in here"""
-  out, seen = [], set()
+def large_log(path: Path, start: float, length: float) -> tuple[list[dict], bool]:
+  """Signs seen by the camera and coasting are only in here. Also returns whether the device reads signs at all"""
+  out, seen, camera = [], set(), False
   coast_since = None
+  coasts = {}  # by message: the older way to ask for it, and the newer one
 
   def rel(t: float) -> float:
     return round(min(max(t - start, 0.), length), 2)
@@ -180,9 +192,10 @@ def large_log(path: Path, start: float, length: float) -> list[dict]:
   for kind, t, e in messages(path):
     if kind == "customReservedRawData0":
       try:
-        signs = json.loads(bytes(e.customReservedRawData0)).get("signs", [])
-      except (ValueError, AttributeError):
+        signs = json.loads(bytes(e.customReservedRawData0))["signs"]
+      except (ValueError, KeyError, TypeError):
         continue
+      camera = True
       for s in signs:
         if s.get("id") in seen:
           continue
@@ -190,25 +203,29 @@ def large_log(path: Path, start: float, length: float) -> list[dict]:
         if t - s.get("t", t) > 15.:  # already in the minute before
           continue
         limit = int(s.get("limit") or 0)
-        out.append({"t": rel(t), "kind": "sign", "limit": limit, "sign": str(s.get("kind") or ""), "notes": [n for n in SIGN_NOTES if s.get(n)], "id": s.get("id")})
+        out.append({"t": rel(t), "kind": "sign", "limit": limit, "sign": str(s.get("kind") or ""), "notes": [n for n in SIGN_NOTES if s.get(n)], "id": s.get("id"),
+                    "second": bool(s.get("second")), "valid_m": round(s.get("length") or 0)})
     elif kind == "sendcan":
       for c in e.sendcan:
-        if c.address == 290 and len(c.dat) > 1:  # ACC_06, ACC_Freilaufstrategie_TSK
-          on = bool(c.dat[1] & 0x80)
+        if c.address in (290, 302) and len(c.dat) > 3:
+          # ACC_06: ACC_Freilaufstrategie_TSK, ACC_07: ACC_Freilauf_Anf
+          coasts[c.address] = bool(c.dat[1] & 0x80 if c.address == 290 else c.dat[3] & 0x02)
+          on = any(coasts.values())
           if on and coast_since is None:
             coast_since = t
           elif not on and coast_since is not None:
             coast_ends(t)
             coast_since = None
   coast_ends(t)
-  return out
+  return out, camera
 
 
 def analyse(folder: Path) -> dict:
   small, large = folder / "qlog.zst", folder / "rlog.zst"
   result = small_log(small) if small.exists() else small_log(large) if large.exists() else {}
   if result and large.exists():
-    result["events"] = sorted(result["events"] + large_log(large, result["mono"], result["length"]), key=lambda e: e["t"])
+    more, result["camera"] = large_log(large, result["mono"], result["length"])
+    result["events"] = sorted(result["events"] + more, key=lambda e: e["t"])
     result["large"] = True
   return {"v": VERSION, **result}
 

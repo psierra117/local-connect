@@ -1,0 +1,14 @@
+# Changelog
+
+## 2027.1.4
+
+* **Transfer:** the overview and the settings show that the comma is sending and how much of it is done. The percentage needs the latest version of the fork.
+* **Timeline:** drag along it and the picture follows. There is now also one in the video, so it works in full screen, too.
+* **Limits:** a drive shows the limit of the map, and the one the camera read if the device has traffic sign recognition.
+* **Dates:** drives without a correct start time are now recognized and sorted in properly. All drives are analysed again after the update, which takes a while.
+* Coasting in E is also recognized with the fork's new way to ask for it.
+* This page.
+
+## 2027.1.3
+
+* First public version: drives with video, map and events, statistics, bookmarks, a storage limit, pairing with a code, users, and updates with a button.

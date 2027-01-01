@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from collections.abc import Callable
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -204,6 +205,58 @@ class Devices:
         self.open(False)
 
 
+class Transfer:
+  """How far the device is with sending. It says what is left, the server counts what arrives. Starts again once nothing is left"""
+  ACTIVE_S = 45  # the device says it before every file, and every 30 s when it has nothing to send
+
+  def __init__(self):
+    self._lock = threading.Lock()
+    self._left = self._files = self._done = 0
+    self._known = False  # an older device doesn't say what is left
+    self._at = -1e9
+
+  def says(self, files: int, left: int) -> None:
+    with self._lock:
+      if not left or not self._left and self._known:
+        self._done = 0
+      self._files, self._left, self._known, self._at = files, left, True, time.monotonic()
+
+  def got(self, length: int) -> None:
+    with self._lock:
+      self._at = time.monotonic()
+      if self._known:
+        length = min(length, self._left)
+        self._left, self._done = self._left - length, self._done + length
+
+  def state(self) -> dict | None:
+    with self._lock:
+      active = time.monotonic() - self._at < self.ACTIVE_S
+      if not self._known:
+        return {"active": True} if active else None
+      return {"active": active, "left": self._left, "done": self._done, "files": self._files} if self._left else None
+
+
+class Changelog:
+  """The one on GitHub, which also knows versions that aren't installed yet. Only asked for when somebody opens the page"""
+  URL = "https://raw.githubusercontent.com/psierra117/local-connect/main/web/CHANGELOG.md"
+  KEEP_S, RETRY_S, TIMEOUT_S, MAX = 3600, 60, 5, 500_000
+
+  def __init__(self, own: Path):
+    self._own, self._lock = own, threading.Lock()
+    self._text, self._next = "", -1e9
+
+  def read(self) -> dict:
+    with self._lock:
+      if time.monotonic() >= self._next:
+        try:
+          with urllib.request.urlopen(urllib.request.Request(self.URL, headers={"User-Agent": "local-connect"}), timeout=self.TIMEOUT_S) as r:
+            self._text = r.read(self.MAX).decode()
+          self._next = time.monotonic() + self.KEEP_S
+        except (OSError, ValueError):  # no internet
+          self._next = time.monotonic() + self.RETRY_S
+      return {"text": self._text or self._own.read_text(), "github": bool(self._text)}
+
+
 class Store:
   """The files. Limit and kept minutes are in one file together: without it nothing is ever deleted"""
   def __init__(self, root: Path, min_free: int, settings: Path):
@@ -219,6 +272,7 @@ class Store:
     self.arrived: Callable[[Path], None] = lambda path: None
     self.deleted: Callable[[Path], None] = lambda folder: None
     self.thinned: Callable[[Path], None] = lambda folder: None  # only the small log is left
+    self.transfer = Transfer()
     for folder in (d for device in self._folders(root) for drive in self._folders(device) for d in (drive, *self._folders(drive))):
       self._measure(folder)
     self._locks: dict[Path, threading.Lock] = {}
@@ -388,6 +442,7 @@ class Store:
           raise ConnectionError("upload interrupted")  # the beginning stays for later
         f.write(chunk)
         left -= len(chunk)
+        self.transfer.got(len(chunk))
       f.flush()
       os.fsync(f.fileno())
     if self.digest(part) != digest:
@@ -580,6 +635,14 @@ class Handler(BaseHTTPRequestHandler):
         raise Refuse(400)
       self.server.store.bookmark(parse_qs(url.query).get("folder", [""])[0])
       self._json(200, {"kept": True})
+    elif (method, url.path) == ("POST", "/v1/progress"):
+      self._device()
+      query = parse_qs(url.query)
+      values = [query.get(k, [""])[0] for k in ("files", "bytes")]
+      if length or not all(re.fullmatch(r"[0-9]{1,15}", v) for v in values):
+        raise Refuse(400)
+      self.server.store.transfer.says(*map(int, values))
+      self._json(200, {"ok": True})
     elif url.path == "/v1/file" and method in ("GET", "PUT"):
       path, size, digest, offset, mtime = self._file(url)
       with self.server.store.lock(path):
@@ -643,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
       raise Refuse(404)
     elif url.path == "/api/status":
       self._json(200, self._status())
+    elif url.path == "/api/changelog":
+      self._json(200, self.server.changelog.read())
     elif url.path == "/api/drives":
       self._json(200, {"drives": self.server.drives.summaries()})
     elif url.path == "/api/drive":
@@ -714,7 +779,7 @@ class Handler(BaseHTTPRequestHandler):
     used = sum(size for size, _ in minutes.values())
     return {"used": used, "kept": sum(size for f, (size, _) in minutes.items() if store.key(f) in kept), "free": store.free(), "limit": limit,
             "min_free": store.min_free, "paired": bool(devices.confirmed), "map": self.server.map_file is not None, "token": self.server.token,
-            "received": store.received or None, "pairing_open": devices.open_for(),
+            "received": store.received or None, "sync": store.transfer.state(), "pairing_open": devices.open_for(),
             "version": update.text(HERE), "user": self.user, "users": self.server.users.names(), "update": update.available(self.server.updates, HERE) if self.server.updates else None,
             "pending": [{"id": k, "code": p["code"], "from": p["from"]} for k, p in list(devices.pending.items()) if now - p["at"] < PENDING_S]}
 
@@ -782,6 +847,7 @@ class Server(ThreadingHTTPServer):
     self.devices = Devices(config / "devices.json", ssl.PEM_cert_to_DER_cert(cert.read_text()))
     self.store = Store(data, min_free, config / "settings.json")
     self.web = {str(f.relative_to(WEB)): f for f in WEB.rglob("*") if f.is_file() and f.suffix in TYPES}
+    self.changelog = Changelog(WEB / "CHANGELOG.md")
     self.videos = drives.Videos(config / "cache")
     self.analyst = drives.Analyst(config / "analysis")
     shutil.rmtree(config / "auswertung", ignore_errors=True)  # what an older version analysed, done again

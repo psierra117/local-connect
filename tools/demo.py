@@ -6,6 +6,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -49,8 +50,8 @@ def profile(km: float, rng: random.Random) -> list[tuple[float, int]]:
   return out
 
 
-def drive(start: float, a: str, b: str, km: float, rng: random.Random) -> list[dict]:
-  """The analysis of every minute, as analysis.py writes it"""
+def drive(start: float, a: str, b: str, km: float, rng: random.Random, camera: bool) -> list[dict]:
+  """The analysis of every minute, as analysis.py writes it. camera: whether the device reads signs"""
   rows = profile(km, rng)
   on_from, off_at = 2 * 25, len(rows) - 2 * rng.randint(10, 25)
   states, i = [0] * len(rows), on_from
@@ -67,7 +68,8 @@ def drive(start: float, a: str, b: str, km: float, rng: random.Random) -> list[d
   minutes, driven, last_limit = [], 0., 0
   for first in range(0, len(rows), 120):
     part = rows[first:first + 120]
-    m: dict = {"v": analysis.VERSION, "start": start + first / 2, "length": len(part) / 2, "dist": 0., "speed": [], "states": [], "track": [], "events": [], "large": True}
+    m: dict = {"v": analysis.VERSION, "start": start + first / 2, "length": len(part) / 2, "dist": 0., "speed": [], "states": [], "track": [], "events": [], "large": True,
+               "gps": True, "map": [], "roads": [], "camera": camera}
     for k, (v, limit) in enumerate(part):
       t, state = k / 2, states[first + k]
       m["speed"].append([t, round(v, 1), limit if state else 0, limit])
@@ -79,8 +81,11 @@ def drive(start: float, a: str, b: str, km: float, rng: random.Random) -> list[d
         f = driven / total
         side = math.sin(f * math.pi) * bend + .012 * math.sin(f * 19) * math.sin(f * math.pi)
         m["track"].append([t, round(y0 + (y1 - y0) * f + (x1 - x0) * side, 6), round(x0 + (x1 - x0) * f - (y1 - y0) * side, 6)])
+      if not m["map"] or m["map"][-1][1] != limit:
+        m["map"].append([t, limit])
       if limit != last_limit and state:
-        m["events"].append({"t": t, "kind": "sign", "limit": limit, "sign": "limit", "notes": []})
+        if camera:
+          m["events"].append({"t": t, "kind": "sign", "limit": limit, "sign": "limit", "notes": []})
         m["events"].append({"t": min(t + 1.5, m["length"]), "kind": "limit", "limit": limit, "upto": limit, "source": "map"})
       last_limit = limit
     if states[first] == 1 and rng.random() < .25:
@@ -105,8 +110,21 @@ def film(path: Path) -> None:
         off = abs(x - w / 2)
         color = (225, 225, 220) if abs(off - 215 * depth) < 1 + 4 * depth or (off < 3 * depth and int(3 / (depth + .05)) % 2) else (52, 55, 60) if off < 215 * depth else (38, 62, 44)
       picture += bytes(color)
-  subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", "-", "-vf", "loop=1199:1:0,fps=20", "-t", "60",
-                  "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "40", "-f", "mpegts", str(path)], input=bytes(picture), check=True)
+  subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-r", "20", "-s", f"{w}x{h}", "-i", "-", "-vf", f"loop=1199:1:0,fps=20,drawtext=fontfile={next((ROOT / 'web/fonts').rglob('*.ttf'))}:text='%{{eif\\:t\\:d\\:2}} s':x=w-90:y=16:fontsize=30:fontcolor=white@0.7", "-t", "60",
+                  "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "15", "-f", "mpegts", str(path)], input=bytes(picture), check=True)
+
+
+def send(transfer: server.Transfer) -> None:
+  """Looks like a transfer"""
+  while True:
+    left = files = 90
+    transfer.says(files, left * 40_000_000)
+    while left:
+      for _ in range(10):
+        transfer.got(4_000_000)
+        time.sleep(.2)
+      left -= 1
+      transfer.says(left, left * 40_000_000)
 
 
 def main() -> None:
@@ -128,7 +146,7 @@ def main() -> None:
       for goal, there, back in plans:
         for a, b, hour in (("Oakfield", goal, there), (goal, "Oakfield", back)):
           name = f"{number:08x}--{rng.randrange(16 ** 10):010x}"
-          minutes = drive(day + hour * 3600 + rng.randint(-900, 900), a, b, ROUTES["Oakfield", goal] * rng.uniform(.97, 1.03), rng)
+          minutes = drive(day + hour * 3600 + rng.randint(-900, 900), a, b, ROUTES["Oakfield", goal] * rng.uniform(.97, 1.03), rng, number % 4 > 0)
           for n, m in enumerate(minutes):
             folder = data / "comma" / name / str(n)
             folder.mkdir(parents=True)
@@ -145,6 +163,7 @@ def main() -> None:
     s.users.set("demo", "demo-demo", new=True)
     s.devices.confirmed["demo"] = {"folder": "comma", "since": 0}
     s.store.keep([k for k in kept if s.store.folder(k)], True)
+    threading.Thread(target=send, args=(s.store.transfer,), daemon=True).start()
     print(f"{number} made-up drives: https://127.0.0.1:8448  user demo, password demo-demo", flush=True)
     s.serve_forever()
 

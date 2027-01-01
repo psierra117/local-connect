@@ -1,6 +1,6 @@
 # Local Connect
 
-Your own home for the drives of a comma device. It receives them in your home network and shows them in the browser. Nothing leaves the house.
+Your own home for the drives of a comma device. It receives them in your home network and shows them in the browser. Your drives never leave the house.
 
 It works with the **local connect** setting of [psierra117/openpilot](https://github.com/psierra117/openpilot), a fork of sunnypilot. It doesn't work with stock openpilot or sunnypilot.
 
@@ -26,6 +26,8 @@ The pictures show made-up drives between made-up places. `tools/demo.py` shows t
 * **Drives:** video, timeline, speed with set speed and limit, map, events, clips and every single file.
 * **Statistics:** distance, engaged share, overrides, speeds, events, routes and records.
 * **Storage:** nothing is deleted unless you set a limit. Then the videos and large logs of the oldest minutes go first and the parts around bookmarks stay. The small logs stay as long as possible, so old drives keep their statistics and map.
+* **Transfer:** shows how far the device is with sending.
+* **Changelog:** under Settings. The server loads it from GitHub when you open it. That is the only thing it gets from the internet, and it works without.
 * The page is in English or German, like your browser. Speeds are in km/h.
 
 One server takes one device. If you pair a second one, its drives end up in the same folder.

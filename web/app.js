@@ -87,13 +87,18 @@ $("#list").addEventListener("click", e => {
 });
 $("#list").addEventListener("change", () => { [filter.from, filter.to] = [...$("#list").querySelectorAll("input")].map(i => i.value); renderList(); });
 
+// Whether the video gets there. Not if it breaks, or takes far too long
+const arrives = (video, what) => new Promise(done => {
+  const end = e => { clearTimeout(timer); for (const n of [what, "error"]) video.removeEventListener(n, end); done(e?.type === what); }, timer = setTimeout(end, 20000);
+  for (const n of [what, "error"]) video.addEventListener(n, end);
+});
 /* ---- Player: one clock over all minutes, two videos taking turns ---- */
 class Player {
   constructor(drive, stage, tell) {
     Object.assign(this, {drive, stage, tell, time: 0, playing: false, camera: "q", index: -1, rate: 1});
     this.videos = [...stage.querySelectorAll("video")];
     this.videos.forEach(v => {
-      v.onended = () => v === this.now && this.next();
+      v.onended = () => v === this.now && !this.held && this.next();
       v.onerror = () => v === this.now && v.dataset.src && this.failed();
     });
     this.seek(drive.minutes.findIndex(m => m.cameras.includes("q")) > 0 ? drive.minutes.find(m => m.cameras.includes("q")).t : 0);
@@ -102,12 +107,33 @@ class Player {
   }
   get now() { return this.videos[0]; }
   get minute() { return this.drive.minutes[this.index]; }
+  find(t) { return Math.max(this.drive.minutes.findLastIndex(m => m.t <= t + .001), 0); }
   source(i) { const m = this.drive.minutes[i]; return m?.cameras.includes(this.camera) ? `/video/${this.drive.name}/${m.n}/${this.camera}.mp4` : ""; }
   put(video, src) { if (video.dataset.src === src) return; video.dataset.src = src; video.onloadedmetadata = null; src ? video.src = src : video.removeAttribute("src"); video.load(); }
+  inside(t) { return Math.min(Math.max(t, 0), this.drive.length - .05); }
   seek(t) {
-    this.time = Math.min(Math.max(t, 0), this.drive.length - .05);
-    let i = this.drive.minutes.findLastIndex(m => m.t <= this.time + .001);
-    this.show(Math.max(i, 0), this.time - this.drive.minutes[Math.max(i, 0)].t);
+    this.chasing = null; this.time = this.inside(t);
+    const i = this.find(this.time); this.show(i, this.time - this.drive.minutes[i].t);
+  }
+  // Dragging: only one jump at a time, then the newest position. A new jump for every move would never let a picture appear
+  grab() { this.held = true; this.resume = this.playing; if (this.playing) this.pause(); }
+  drag(t) { this.time = this.inside(t); this.tell(); if (!this.chasing) this.chase(); }
+  release() { if (!this.held) return; this.held = false; this.index = -1; this.seek(this.time); if (this.resume) this.play(); }
+  async chase() {
+    const own = this.chasing = {}; let done = -1;
+    while (this.chasing === own && done !== this.time) {
+      done = this.time; const i = this.find(done), src = this.source(i), same = this.now.dataset.src === src, video = this.videos[same ? 0 : 1];
+      let ok = !!src; // the old picture stays until the one of another minute is there
+      if (ok) {
+        this.put(video, src); ok = video.readyState > 0 || await arrives(video, "loadedmetadata");
+        if (this.chasing !== own) return;
+        if (ok) { video.currentTime = done - this.drive.minutes[i].t; ok = await arrives(video, "seeked"); }
+        if (this.chasing !== own) return;
+        if (ok && !same) this.videos.reverse();
+      }
+      this.index = i; this.videos[1].classList.remove("show"); this.now.classList.toggle("show", ok); $(".none", this.stage).hidden = ok;
+    }
+    if (this.chasing === own) this.chasing = null;
   }
   show(i, at) {
     const changed = i !== this.index; this.index = i; const src = this.source(i);
@@ -146,8 +172,13 @@ let player, view = {};
 const at = (rows, t) => { let a = 0, b = rows.length; while (a < b) { const m = (a + b) >> 1; rows[m][0] <= t ? a = m + 1 : b = m; } return rows[a - 1]; };
 const signHtml = (limit, size) => `<span class="sign ${limit ? "" : "end"}" style="font-size:${size}px">${limit || ""}</span>`;
 
+// The limits at that time: [where from, km/h], -1 is the end of all limits. Without any of the two, the one Speed Limit Assist had
+function posted(t) {
+  const out = [[T.byMap, at(trip.map, t)?.[1]], [T.byCamera, at(trip.camera || [], t)?.[1]]].filter(l => l[1]), own = at(trip.speed, t)?.[3];
+  return out.length || !own ? out : [[T.limit, own]];
+}
 function renderTrip() {
-  const d = trip, cams = [...new Set(d.minutes.flatMap(m => m.cameras))], total = Math.max(d.length, 1);
+  const d = trip, hasMap = d.map.some(l => l[1] > 0), cams = [...new Set(d.minutes.flatMap(m => m.cameras))], total = Math.max(d.length, 1);
   const arc = 2 * Math.PI * 52, parts = [[d.engaged_s, COLOR[1]], [d.override_s, COLOR[2]], [d.off_s, COLOR[0]]];
   let pos = 0;
   const ring = parts.map(([s, c]) => { const l = arc * s / total, gap = s && s < total ? 2 : 0, out = `<circle cx="64" cy="64" r="52" fill="none" stroke="${c}" stroke-width="15" stroke-dasharray="${Math.max(l - gap, 0)} ${arc}" stroke-dashoffset="${-pos}"/>`; pos += l; return out; }).join("");
@@ -158,14 +189,14 @@ function renderTrip() {
     <div class="stage"><video playsinline muted preload="auto"></video><video playsinline muted preload="auto"></video>
       <div class="none" hidden><b>${T.noVideo}</b><span>${T.noVideoText}</span></div>
       <button class="tap" aria-label="${T.playPause}"></button><div class="hud num"></div>
-      <div class="ctl"><button data-a="back" aria-label="${T.back10}">${icon("back10")}</button><button data-a="play" aria-label="${T.play}">${icon("play")}</button>
+      <div class="ctl"><div class="line mini" id="miniline"><i></i><span class="head-line"></span></div><button data-a="back" aria-label="${T.back10}">${icon("back10")}</button><button data-a="play" aria-label="${T.play}">${icon("play")}</button>
         <button data-a="fwd" aria-label="${T.fwd10}">${icon("fwd10")}</button><span class="time num"></span>
         <button class="text num" data-a="rate">1×</button>${cams.length > 1 ? `<button class="text" data-a="cam">${T.cameras.q}</button>` : ""}
         <button data-a="full" aria-label="${T.full}">${icon("full")}</button></div></div>
     <div class="card bandcard"><div class="line" id="bandline" role="slider" tabindex="0" aria-label="${T.timeline}" aria-valuemin="0" aria-valuemax="${Math.round(d.length)}"><canvas></canvas><span class="head-line"></span></div>
       <div class="legend">${[1, 2, 0].map(s => `<span><span class="dot" style="--c:${COLOR[s]}"></span>${T.states[s]}</span>`).join("")}</div></div>
     <div class="card tempo"><h2>${T.speed}</h2><div class="line" id="speedline"><canvas></canvas><span class="head-line"></span><div class="tip num"></div></div>
-      <div class="legend"><span><i style="--c:#e8ecef"></i>${T.driven}</span><span><i style="--c:#c98a2b"></i>${T.setSpeed}</span><span><i style="--c:#e0484a"></i>${T.limit}</span><span>km/h</span></div></div>
+      <div class="legend"><span><i style="--c:#e8ecef"></i>${T.driven}</span><span><i style="--c:#c98a2b"></i>${T.setSpeed}</span><span><i style="--c:#e0484a"></i>${hasMap ? `${T.limit} (${T.byMap})` : T.limit}</span>${d.camera?.some(l => l[1]) ? `<span><i style="--c:#5b9bd5"></i>${T.limit} (${T.byCamera})</span>` : ""}<span>km/h</span></div></div>
     <div class="tools main-tools"><button class="btn" data-a="keep"></button><button class="btn" data-a="clip">${icon("clip")}${T.clip}</button></div>
     <div class="card clip" hidden></div>
     <div class="card filecard"><details><summary>${T.files}${icon("down")}</summary><div class="inner"></div></details></div>
@@ -184,6 +215,7 @@ function renderTrip() {
   view = {hidden: new Set(d.events.length > 60 ? ["slow"] : []), clip: null};
   player?.stop();
   player = new Player(d, $(".stage"), sync);
+  scrub($("#bandline"), 0); scrub($("#speedline"), LEFT); scrub($("#miniline"), 0);
   renderEvents(); renderFiles(); drawLines(); sync();
   try { openMap(); } catch (e) { console.error(e); view.here = null; $("#map").innerHTML = `<div class="empty">${T.noMap}</div>`; }
 }
@@ -214,7 +246,7 @@ function drawLines() {
     for (const m of d.minutes) if (m.kept) { g.fillStyle = "#f0c04f"; g.fillRect(w * m.t / L + 1, y + h + 5, Math.max(w * m.length / L - 2, 2), 4); }
     for (const e of visible()) { g.fillStyle = GROUPS[groupOf(e.kind)].color; g.beginPath(); g.arc(Math.min(Math.max(w * e.t / L, 4), w - 4), 8, 3.6, 0, 7); g.fill(); g.strokeStyle = "#12161a"; g.lineWidth = 1.5; g.stroke(); } }
   { const line = $("#speedline"), H = 190, [g, w] = canvas(line, H), top = MAX_TOP, bottom = H - 22;
-    const max = Math.max(50, Math.ceil(Math.max(0, ...d.speed.flatMap(s => s.slice(1))) / 10) * 10 + 5), step = max > 130 ? 50 : max > 70 ? 25 : 10;
+    const max = Math.max(50, Math.ceil(Math.max(0, ...d.speed.flatMap(s => s.slice(1)), ...[...d.map, ...d.camera || []].map(l => l[1])) / 10) * 10 + 5), step = max > 130 ? 50 : max > 70 ? 25 : 10;
     const X = t => LEFT + (w - LEFT) * t / L, Y = v => bottom - (bottom - top) * v / max;
     g.textBaseline = "middle"; g.lineWidth = 1;
     for (let v = 0; v < max; v += step) { g.strokeStyle = v ? "#232b32" : "#3a454e"; g.beginPath(); g.moveTo(LEFT, Y(v)); g.lineTo(w, Y(v)); g.stroke(); g.fillStyle = "#98a3ac"; g.textAlign = "right"; g.fillText(v, LEFT - 7, Y(v)); }
@@ -222,27 +254,31 @@ function drawLines() {
     g.textAlign = "center"; for (let t = every; t < L - every * .3; t += every) g.fillText(span(t), X(t), H - 8);
     const draw = (k, color, width, steps) => { g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.beginPath(); let on = false, y;
       for (const s of d.speed) { const v = s[k]; if (k > 1 && !v) { on = false; continue; } const x = X(s[0]), n = Y(v); if (!on) g.moveTo(x, n); else { if (steps) g.lineTo(x, y); g.lineTo(x, n); } on = true; y = n; } g.stroke(); };
-    g.globalAlpha = .55; draw(3, "#e0484a", 6, true); g.globalAlpha = 1; draw(2, "#c98a2b", 2, true); draw(1, "#e8ecef", 2, false); }
+    const level = (rows, color, width) => { g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+      rows.forEach(([t, v], i) => { if (v <= 0) return; if (rows[i - 1]?.[1] > 0) g.lineTo(X(t), Y(v)); else g.moveTo(X(t), Y(v)); g.lineTo(X(rows[i + 1]?.[0] ?? L), Y(v)); }); g.stroke(); };
+    g.globalAlpha = .55; if (d.map.some(l => l[1] > 0)) level(d.map, "#e0484a", 6); else draw(3, "#e0484a", 6, true);
+    g.globalAlpha = 1; level(d.camera || [], "#5b9bd5", 8); draw(2, "#c98a2b", 2, true); draw(1, "#e8ecef", 2, false); }
 }
 function scrub(line, left) {
   const t = e => { const r = line.getBoundingClientRect(); return trip.length * Math.min(Math.max((e.clientX - r.left - left) / (r.width - left), 0), 1); };
   let down = false;
-  line.onpointerdown = e => { down = true; line.setPointerCapture(e.pointerId); player.seek(t(e)); };
-  line.onpointermove = e => { if (down) player.seek(t(e)); tip(line, t(e)); };
-  line.onpointerup = line.onpointercancel = () => down = false;
+  line.onpointerdown = e => { if (e.button) return; down = true; line.setPointerCapture(e.pointerId); player.grab(); player.drag(t(e)); };
+  line.onpointermove = e => { if (down) player.drag(t(e)); tip(line, t(e)); };
+  line.onpointerup = line.onpointercancel = () => { if (down) player.release(); down = false; };
   line.onpointerleave = () => { const b = $(".tip", line); if (b) b.style.display = "none"; };
 }
 function tip(line, t) {
   const box = $(".tip", line), s = box && at(trip.speed, t); if (!s) return;
   const w = line.clientWidth, x = LEFT + (w - LEFT) * t / trip.length;
-  box.innerHTML = `${span(t)} · <b>${Math.round(s[1])}</b> km/h${s[2] ? ` · ${T.setSpeed} ${s[2]}` : ""}${s[3] ? ` · ${T.limit} ${s[3]}` : ""}`;
+  box.innerHTML = `${span(t)} · <b>${Math.round(s[1])}</b> km/h${s[2] ? ` · ${T.setSpeed} ${s[2]}` : ""}${posted(t).map(([name, v]) => ` · ${name} ${v > 0 ? v : T.noLimit}`).join("")}`;
   box.style.display = "block"; box.style.left = `${Math.min(Math.max(x, box.offsetWidth / 2), w - box.offsetWidth / 2)}px`;
 }
 function sync() {
   if (!player || !trip) return;
   const t = player.time, s = at(trip.speed, t), key = `${Math.round(t * 4)}|${player.playing}|${player.camera}|${player.rate}`;
   const f = t / trip.length;
-  $("#bandline .head-line").style.left = `${100 * f}%`;
+  for (const line of ["#bandline", "#miniline"]) $(`${line} .head-line`).style.left = `${100 * f}%`;
+  $("#miniline i").style.width = `${100 * f}%`;
   $("#speedline .head-line").style.left = `calc(${LEFT}px + (100% - ${LEFT}px) * ${f})`;
   if (view.here) { const p = position(t); if (p) view.here.setLngLat(p); }
   if (view.key === key) return; view.key = key;
@@ -250,8 +286,8 @@ function sync() {
   $("#bandline").setAttribute("aria-valuenow", Math.round(t)); $("#bandline").setAttribute("aria-valuetext", span(t));
   const b = $("[data-a=play]"); if (view.playing !== player.playing) { b.innerHTML = icon(player.playing ? "pause" : "play"); b.setAttribute("aria-label", player.playing ? T.pause : T.play); view.playing = player.playing; }
   $("[data-a=rate]").textContent = `${player.rate}×`; const cam = $("[data-a=cam]"); if (cam) cam.textContent = T.cameras[player.camera];
-  $(".hud").innerHTML = s ? `<span><b>${Math.round(s[1])}</b> <small>km/h</small></span>${s[3] ? signHtml(s[3], 17) : ""}${s[2] ? `<span class="set">${T.setSpeed}<b>${s[2]}</b></span>` : ""}` : "";
-  const m = player.minute, keep = $("[data-a=keep]"); keep.classList.toggle("on", m.kept); keep.innerHTML = `${icon("star")}${m.kept ? T.kept : T.keep}`;
+  $(".hud").innerHTML = s ? `<span><b>${Math.round(s[1])}</b> <small>km/h</small></span>${posted(t).map(([name, v]) => `<span class="posted">${signHtml(Math.max(v, 0), 17)}<small>${name}</small></span>`).join("")}${s[2] ? `<span class="set">${T.setSpeed}<b>${s[2]}</b></span>` : ""}` : "";
+  const m = trip.minutes[player.find(t)], keep = $("[data-a=keep]"); keep.classList.toggle("on", m.kept); keep.innerHTML = `${icon("star")}${m.kept ? T.kept : T.keep}`;
   const list = visible(); let now = -1; list.forEach((e, i) => { if (e.t <= t + .3 && t - e.t < 8) now = i; });
   if (now !== view.now) { view.now = now; const box = $(".events"); [...box.children].forEach((li, i) => li.firstChild.classList?.toggle("now", i === now)); const li = box.children[now]; if (li && player.playing) box.scrollTo({top: li.offsetTop - box.offsetTop - 120, behavior: "smooth"}); }
 }
@@ -351,11 +387,22 @@ const asking = () => status.pending.map(p => `<div class="card ask"><h2>${T.askT
 const pairing = () => status.pairing_open ? `<p>${T.pairSearch(Math.ceil(status.pairing_open / 60))}</p><ol class="steps">${T.pairSteps.map(s => `<li>${s}</li>`).join("")}</ol><div class="tools"><button class="btn" data-pair="">${T.pairClose}</button></div>`
   : `<p class="soft">${T.pairText}</p><div class="tools"><button class="btn ${status.paired ? "" : "main"}" data-pair="1">${status.paired ? T.pairAgain : T.pairOpen}</button></div>`;
 const updating = () => status.update ? `<div class="card ask"><h2>${T.updateTitle(esc(status.update.version))}</h2><p class="soft">${status.update.rebuild ? T.updateRebuild : T.updateText}</p>${status.update.rebuild ? "" : `<div class="tools"><button class="btn main" data-update>${T.updateDo}</button></div>`}</div>` : "";
-const welcome = () => asking() + updating() + (status.paired && !status.pairing_open ? "" : `<div class="card ask"><h2>${status.paired ? T.device : T.notPaired}</h2>${pairing()}</div>`);
+// How far the transfer is. Kept up to date in place, because drawing the whole page again would disturb
+const syncBox = () => '<div data-sync hidden></div>';
+function showSync() {
+  const s = status.sync, share = s?.left ? Math.min(99, Math.floor(100 * s.done / (s.done + s.left))) : 0;
+  document.querySelectorAll("[data-sync]").forEach(box => {
+    box.hidden = !s; if (!s) return;
+    box.className = `card sync${s.active ? " active" : ""}`;
+    box.innerHTML = `<div class="heading"><h2><span class="dot" style="--c:var(--${s.active ? "on" : "off"})"></span>${s.active ? T.syncing : T.syncPaused}</h2>${s.left ? `<b class="num">${T.percent(share)}</b>` : ""}</div>
+      ${s.left ? `<div class="usage" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${share}" aria-label="${T.syncing}"><i style="width:${share}%;background:var(--on)"></i></div><p class="soft num">${T.syncLeft(bytes(s.done), bytes(s.done + s.left), s.files)}</p>` : ""}`;
+  });
+}
+const welcome = () => syncBox() + asking() + updating() + (status.paired && !status.pairing_open ? "" : `<div class="card ask"><h2>${status.paired ? T.device : T.notPaired}</h2>${pairing()}</div>`);
 function renderMore() {
   const s = status, top = Math.max(Math.floor((s.used + s.free) / 1e9), Math.ceil(s.limit / 1e9), 10), whole = s.limit || s.used + s.free, pct = b => `${Math.min(100, 100 * b / Math.max(whole, 1))}%`;
   const label = gb => gb ? `${num(gb, 0)} GB` : T.never;
-  $("#more").innerHTML = `<div class="sheet"><h1>${T.settings}</h1>${asking()}${updating()}
+  $("#more").innerHTML = `<div class="sheet"><h1>${T.settings}</h1>${syncBox()}${asking()}${updating()}
     <div class="card"><h2>${T.storage}</h2><span class="big num">${bytes(s.used)}</span> <span class="soft">${T.used(s.limit && bytes(s.limit))}</span>
       <div class="usage">${s.kept ? `<i style="width:${pct(s.kept)};background:var(--star)"></i>` : ""}<i style="width:${pct(s.used - s.kept)};background:var(--on)"></i></div>
       <div class="legend num"><span><span class="dot" style="--c:var(--star)"></span>${T.bookmarks} ${bytes(s.kept)}</span><span><span class="dot" style="--c:var(--on)"></span>${T.others} ${bytes(s.used - s.kept)}</span><span><span class="dot" style="--c:var(--raised)"></span>${T.usable} ${bytes(s.free)}</span></div></div>
@@ -363,9 +410,21 @@ function renderMore() {
       <input type="range" id="limit" min="0" max="${top}" step="${top > 1000 ? 10 : 1}" value="${Math.round(s.limit / 1e9)}">
       <p class="soft">${T.limitNote(num(s.min_free / 1e9, 0))}</p>
       <div class="tools" style="margin-top:16px"><button class="btn main" data-limit disabled>${T.apply}</button></div></div>
-    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<p class="soft small">${T.version(esc(s.version))}</p></div>`;
+    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a></p></div>`;
   $("#limit").oninput = e => { $("#limit-text").textContent = label(+e.target.value); $("[data-limit]").disabled = +e.target.value === Math.round(status.limit / 1e9); };
 }
+// The changelog is written in Markdown: a headline for each version and its points
+const order = v => v.split(".").reduce((a, n) => a * 1000 + +n, 0);
+const renderLog = attempt(async () => {
+  const box = $("#log"), head = `<header class="head"><a class="iconb back" href="#/settings" aria-label="${T.settings}">${icon("back")}</a><h1>${T.changelog}</h1></header>`;
+  box.innerHTML = `<div class="sheet log">${head}<p class="soft">${T.loading}</p></div>`;
+  const log = await api("/api/changelog"), inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const cards = log.text.split(/^## /m).slice(1).map(part => {
+    const [title, ...lines] = part.trim().split("\n"), v = title.trim(), now = v === status.version, points = lines.filter(l => l.startsWith("* ")).map(l => `<li>${inline(l.slice(2))}</li>`).join("");
+    return `<div class="card"><div class="heading"><h2>${esc(v)}</h2>${now ? `<span class="tag">${T.installed}</span>` : order(v) > order(status.version) ? `<span class="tag">${T.newer}</span>` : ""}</div><ul>${points}</ul></div>`;
+  }).join("");
+  box.innerHTML = `<div class="sheet log">${head}${cards}<p class="soft small">${log.github ? T.logGithub : T.logOwn}</p></div>`;
+});
 const change = attempt(async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.stats) { setRange(b.dataset.stats); return renderPage(); }
@@ -407,21 +466,22 @@ async function refresh(all = true) {
   if (news) { const d = (await api("/api/drives")).drives, same = JSON.stringify(d) === JSON.stringify(trips); trips = d; if (!same) renderList(); }
   renderNav(); await renew();
 }
-const PAGES = {home: "#/", drives: "#/drives", stats: "#/stats", settings: "#/settings"};
-const page = () => location.hash.startsWith("#/drive/") ? "drives" : Object.keys(PAGES).find(p => PAGES[p] === location.hash) || "home";
+const PAGES = {home: "#/", drives: "#/drives", stats: "#/stats", settings: "#/settings"}, EXTRA = {changelog: "#/changelog"};
+const page = () => location.hash.startsWith("#/drive/") ? "drives" : Object.entries({...PAGES, ...EXTRA}).find(p => p[1] === location.hash)?.[0] || "home";
 function renderNav() {
   const now = page(), names = {home: T.home, drives: T.trips, stats: T.stats, settings: T.settings}, icons = {home: "home", drives: "trips", stats: "stats", settings: "settings"};
-  $("#nav").innerHTML = Object.keys(PAGES).map(p => `<a href="${PAGES[p]}" ${p === now ? 'aria-current="page"' : ""}>${icon(icons[p])}<span>${names[p]}</span>${p === "settings" && status.pending?.length ? '<i class="new"></i>' : ""}</a>`).join("");
+  $("#nav").innerHTML = Object.keys(PAGES).map(p => `<a href="${PAGES[p]}" ${p === (now === "changelog" ? "settings" : now) ? 'aria-current="page"' : ""}>${icon(icons[p])}<span>${names[p]}</span>${p === "settings" && status.pending?.length ? '<i class="new"></i>' : ""}</a>`).join("");
 }
 function renderPage() {
   const now = page();
   if (now === "home") renderHome($("#home"), trips, status, welcome()); else if (now === "stats") renderStats($("#stats"), trips); else if (now === "settings") renderMore();
+  showSync();
 }
 const route = attempt(async () => {
   const name = location.hash.match(/^#\/drive\/([\w-]+)$/)?.[1], now = page();
   document.body.dataset.page = now; document.body.classList.toggle("trip-open", !!name); renderNav();
-  for (const [id, p] of [["#home", "home"], ["#stats", "stats"], ["#more", "settings"]]) $(id).hidden = p !== now;
-  if (now !== "drives") { player?.pause(); renderPage(); return scrollTo(0, 0); }
+  for (const [id, p] of [["#home", "home"], ["#stats", "stats"], ["#more", "settings"], ["#log", "changelog"]]) $(id).hidden = p !== now;
+  if (now !== "drives") { player?.pause(); renderPage(); if (now === "changelog") renderLog(); return scrollTo(0, 0); }
   if (name && trip?.name !== name) { trip = null; player?.stop(); const d = await api(`/api/drive?name=${name}`); trip = d; renderList(); renderTrip(); scrollTo(0, 0); $("#detail").scrollTop = 0; }
   else if (!name) { player?.stop(); player = null; view.map?.remove(); view = {}; trip = null; $("#detail").innerHTML = `<div class="empty"><h2>${T.chooseTrip}</h2><p>${T.chooseTripText}</p></div>`; renderList(); }
 });
@@ -431,9 +491,12 @@ const shownState = () => JSON.stringify(page() === "stats" ? trips : [page() ===
   ...["used", "kept", "limit", "free"].map(k => bytes(status[k])), status.received && clock(status.received)]);
 // Keep the page up to date without getting in the way of somebody using it
 const busy = () => document.activeElement?.id === "limit" || $("#dialog").open || (page() === "settings" && !$("[data-limit]")?.disabled);
+let beats = 0;
 async function poll() {
   const before = shownState();
-  if (!document.hidden) await refresh(false).then(() => { if (!busy() && shownState() !== before) renderPage(); }).catch(() => {});
-  setTimeout(poll, status.pairing_open || status.pending?.length ? 3000 : 15000);
+  if (!document.hidden && status.sync?.active && ++beats % 3) await api("/api/status").then(s => { status.sync = s.sync; }).catch(() => {});
+  else if (!document.hidden) await refresh(false).then(() => { if (!busy() && shownState() !== before) renderPage(); }).catch(() => {});
+  showSync();
+  setTimeout(poll, status.pairing_open || status.pending?.length ? 3000 : status.sync?.active ? 5000 : 15000);
 }
 attempt(async () => { document.documentElement.lang = LANG; $("#nav").setAttribute("aria-label", T.nav); if ((await fetch("/api/status")).status === 401) return door(); await refresh(); if (!shown().length && trips.length) { filter.range = "all"; renderList(); } await route(); document.body.dataset.ready = "1"; setTimeout(poll, 3000); })();
