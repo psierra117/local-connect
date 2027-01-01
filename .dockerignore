@@ -1,0 +1,8 @@
+map
+config
+update
+tests
+tools
+.env
+.git
+__pycache__

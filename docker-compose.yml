@@ -1,0 +1,23 @@
+services:
+  local-connect:
+    build: .
+    container_name: local-connect
+    restart: unless-stopped
+    user: "${LC_UID}:${LC_GID}"
+    ports:
+      - "8448:8448"
+    environment:
+      TZ: "${TZ:-Etc/UTC}"
+      LOCAL_CONNECT_PASSWORD: "${LOCAL_CONNECT_PASSWORD:-}"  # only of older versions
+      MIN_FREE_GB: "${MIN_FREE_GB:-100}"
+    volumes:
+      - ./config:/config
+      - "${LC_DATA}:/data"
+      - "${LC_MAP:-./map}:/map:ro"
+      - "${LC_UPDATE:-./update}:/update:ro"
+    mem_limit: 512m
+    read_only: true
+    tmpfs: [/tmp]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

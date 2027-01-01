@@ -1,0 +1,7 @@
+.env
+config/*
+map/*
+update/*
+!*/.gitkeep
+__pycache__
+.ruff_cache

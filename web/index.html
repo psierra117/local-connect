@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e11">
+<title>Local Connect</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
+<link rel="stylesheet" href="lib/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="main">
+  <section id="door" hidden></section>
+  <section id="home" hidden></section>
+  <section id="stats" hidden></section>
+  <section id="list"></section>
+  <section id="detail" aria-live="off"></section>
+  <section id="more" hidden></section>
+</main>
+<div id="toast" role="status"></div>
+<dialog id="dialog"></dialog>
+<script src="lib/pmtiles.js"></script>
+<script src="lib/basemaps.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
