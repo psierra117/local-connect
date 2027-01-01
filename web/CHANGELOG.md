@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.9
+
+* **Time format:** 12 or 24 hours, under Settings. Each user has their own.
+
 ## 2027.1.8
 
 * **One drive instead of pieces:** recordings are put together if less than an hour and a half lies between them, for example after a stop or when video was paused.

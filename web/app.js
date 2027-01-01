@@ -1,6 +1,6 @@
 import * as maplibregl from "./lib/maplibre-gl.mjs";
 import {T, LANG} from "./text.js";
-import {$, esc, icon, COLOR, GROUPS, groupOf, eventText, clock, day, span, mins, num, km, bytes, share, where, band} from "./base.js";
+import {$, esc, icon, COLOR, GROUPS, groupOf, eventText, clock, setClock, day, span, mins, num, km, bytes, share, where, band} from "./base.js";
 import {renderHome, renderStats, setRange} from "./pages.js";
 
 let status = {}, trips = [], trip = null, filter = {range: "week", star: false, still: false, from: "", to: ""};
@@ -476,7 +476,7 @@ function renderMore() {
       <input type="range" id="limit" min="0" max="${top}" step="${top > 1000 ? 10 : 1}" value="${Math.round(s.limit / 1e9)}">
       <p class="soft">${T.limitNote(num(s.min_free / 1e9, 0))}</p>
       <div class="tools" style="margin-top:16px"><button class="btn main" data-limit disabled>${T.apply}</button></div></div>
-    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<div class="card"><h2>${T.updates}</h2><p class="soft">${T.updatesText}</p><div class="tools" style="margin-top:14px"><button class="btn" data-search>${T.search}</button></div></div><p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a> · <a href="https://github.com/psierra117/local-connect" target="_blank" rel="noopener noreferrer">${T.repository}</a></p></div>`;
+    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<div class="card"><h2>${T.clock}</h2><div class="chips">${["", "24", "12"].map(c => `<button class="chip" data-clock="${c}" aria-pressed="${c === s.clock}">${T.clocks[c || "auto"]}</button>`).join("")}</div><p class="soft small">${T.clockNote(esc(s.user))}</p></div><div class="card"><h2>${T.updates}</h2><p class="soft">${T.updatesText}</p><div class="tools" style="margin-top:14px"><button class="btn" data-search>${T.search}</button></div></div><p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a> · <a href="https://github.com/psierra117/local-connect" target="_blank" rel="noopener noreferrer">${T.repository}</a></p></div>`;
   $("#limit").oninput = e => { $("#limit-text").textContent = label(+e.target.value); $("[data-limit]").disabled = +e.target.value === Math.round(status.limit / 1e9); };
 }
 // The changelog is written in Markdown: a headline for each version and its points
@@ -496,6 +496,9 @@ const change = attempt(async e => {
   if (b.dataset.stats) { setRange(b.dataset.stats); return renderPage(); }
   if (b.dataset.user) return userForm(b.dataset.user, b.dataset.name);
   if ("logout" in b.dataset) { await api("/api/logout", {}); return location.reload(); }
+  if ("clock" in b.dataset) { // the open drive is drawn again when somebody goes back to it
+    await api("/api/clock", {clock: b.dataset.clock}); trip = null; await refresh(); renderList(); return renderPage();
+  }
   if ("search" in b.dataset) {
     b.disabled = true; b.textContent = T.searching;
     try { await api("/api/search", {}); } catch { renderPage(); throw new Error(T.searchFailed); }
@@ -534,7 +537,7 @@ async function renew() {
   trip = d; renderTrip(); if (t) player.seek(Math.min(t, d.length - .1)); scrollTo(0, top[0]); $("#detail").scrollTop = top[1];
 }
 async function refresh(all = true) {
-  const s = await api("/api/status"), news = all || s.used !== status.used || s.kept !== status.kept || trips.some(d => !d.ready); status = s;
+  const s = await api("/api/status"), news = all || s.used !== status.used || s.kept !== status.kept || trips.some(d => !d.ready); status = s; setClock(s.clock);
   if (news) { const d = (await api("/api/drives")).drives, same = JSON.stringify(d) === JSON.stringify(trips); trips = d; if (!same) renderList(); }
   renderNav(); await renew();
 }
@@ -560,7 +563,7 @@ const route = attempt(async () => {
 });
 addEventListener("hashchange", route);
 // What the open page shows, rounded like there: during a transfer the exact numbers change all the time
-const shownState = () => JSON.stringify(page() === "stats" ? trips : [page() === "home" ? trips.map(d => [d.name, d.ready, d.kept, d.dist]) : 0, status.pending, status.update, status.users, status.paired, status.map, Math.ceil(status.pairing_open / 60),
+const shownState = () => JSON.stringify(page() === "stats" ? trips : [page() === "home" ? trips.map(d => [d.name, d.ready, d.kept, d.dist]) : 0, status.pending, status.update, status.users, status.clock, status.paired, status.map, Math.ceil(status.pairing_open / 60),
   ...["used", "kept", "limit", "free"].map(k => bytes(status[k])), status.received && clock(status.received)]);
 // Keep the page up to date without getting in the way of somebody using it
 const busy = () => document.activeElement?.id === "limit" || $("#dialog").open || (page() === "settings" && !$("[data-limit]")?.disabled);

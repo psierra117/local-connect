@@ -220,6 +220,11 @@ def recorded(mono, length=60., dist=1000., wall=None, clock=0., **more):
   """One analysed minute. wall: what GPS time minus the device's own is"""
   return {"length": length, "mono": mono, "dist": dist, "gps": wall is not None, "start": mono + (clock if wall is None else wall), "clock": clock, **more}
 
+def test_time_format_of_each_user(tmp_path):
+  s, addr = start(tmp_path); s.users.set("Ben", "long-enough", new=True); ben = s.users.log_in("ben"); own = lambda session=True: json.loads(web(addr, path="/api/status", session=session)[1])["clock"]
+  assert own() == "" and post(s, addr, "/api/clock", clock="24")[0] == 200 and own() == "24" and own(ben) == "" and post(s, addr, "/api/clock", clock="7")[0] == 400
+  s.users.set("Me", "another-one", new=False); assert s.users.clock("Me") == "24" and S.Users(s.config).clock("Me") == "24" and s.users.check("me", "another-one")
+
 def test_what_belongs_to_a_drive():
   import drives
   def groups(*rows): return [[len(chain) for chain in g] for g in drives.belonging({f"{i:08x}--{i}": drives.Recording([a]) for i, a in enumerate(rows)})]

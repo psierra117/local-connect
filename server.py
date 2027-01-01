@@ -118,10 +118,25 @@ class Users:
     with self._lock:
       if (first and self._users) or new == (key in self._users):
         raise Refuse(409)
-      users = {**self._users, key: {"name": name if new else self._users[key]["name"], "salt": salt.hex(), "hash": digest.hex()}}
+      users = {**self._users, key: {**self._users.get(key, {}), "name": name if new else self._users[key]["name"], "salt": salt.hex(), "hash": digest.hex()}}
       write_private(self._file, users)
       self._users = users
       self._log_out_all(key)
+
+  def clock(self, name: str) -> str:
+    """12 or 24 hours, or empty for what is usual in the browser's language"""
+    return self._users.get(name.casefold(), {}).get("clock", "")
+
+  def set_clock(self, name: str, clock: str) -> None:
+    key = name.casefold()
+    if clock not in ("", "12", "24"):
+      raise Refuse(400)
+    with self._lock:
+      if key not in self._users:
+        raise Refuse(409)
+      users = {**self._users, key: {**self._users[key], "clock": clock}}
+      write_private(self._file, users)
+      self._users = users
 
   def remove(self, name: str) -> None:
     key = name.strip().casefold()
@@ -787,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
     return {"used": used, "kept": sum(size for f, (size, _) in minutes.items() if store.key(f) in kept), "free": store.free(), "limit": limit,
             "min_free": store.min_free, "paired": bool(devices.confirmed), "map": self.server.map_file is not None, "token": self.server.token,
             "received": store.received or None, "sync": store.transfer.state(), "pairing_open": devices.open_for(),
-            "version": update.text(HERE), "user": self.user, "users": self.server.users.names(), "update": self.server.offer(),
+            "version": update.text(HERE), "user": self.user, "clock": self.server.users.clock(self.user or ""), "users": self.server.users.names(), "update": self.server.offer(),
             "pending": [{"id": k, "code": p["code"], "from": p["from"]} for k, p in list(devices.pending.items()) if now - p["at"] < PENDING_S]}
 
   def _change(self, path: str) -> None:
@@ -817,6 +832,8 @@ class Handler(BaseHTTPRequestHandler):
         if not update.install(source, self.server.config):
           raise Refuse(422)
         threading.Thread(target=self.server.restart, daemon=True).start()
+      elif path == "/api/clock":
+        self.server.users.set_clock(self.user or "", str(data["clock"]))
       elif path == "/api/keep":
         store.keep([str(m) for m in data["minutes"]], data["on"] is True)
       elif path == "/api/limit":

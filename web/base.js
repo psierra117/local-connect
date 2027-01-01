@@ -26,7 +26,9 @@ export const GROUPS = {
 export const groupOf = kind => Object.keys(GROUPS).find(g => GROUPS[g].kinds.includes(kind));
 
 export const date = (s, o) => new Intl.DateTimeFormat(LOCALE, o).format(new Date(s * 1000));
-export const clock = s => date(s, {hour: "2-digit", minute: "2-digit"});
+let cycle = {};
+export const setClock = c => { cycle = {12: {hourCycle: "h12"}, 24: {hourCycle: "h23"}}[c] || {}; }; // each user has their own
+export const clock = s => date(s, {hour: "2-digit", minute: "2-digit", ...cycle});
 export const day = s => date(s, {weekday: "long", day: "numeric", month: "long"});
 export const span = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
 export const mins = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
