@@ -170,11 +170,21 @@ class Player {
 /* ---- Drive ---- */
 let player, view = {};
 const at = (rows, t) => { let a = 0, b = rows.length; while (a < b) { const m = (a + b) >> 1; rows[m][0] <= t ? a = m + 1 : b = m; } return rows[a - 1]; };
-const signHtml = (limit, size) => `<span class="sign ${limit ? "" : "end"}" style="font-size:${size}px">${limit || ""}</span>`;
+// The signs look as on the device (speed_limit_ahead.py in the fork, same measures): at the top left a folded map or an eye says where a limit comes from
+const SOURCES = {
+  map: `<path d="M-13-11v18l7.5 4v-18zM-4-7v18l7.5-4v-18zM5-11v18l7.5 4v-18z"/>`,
+  camera: `<path fill-rule="evenodd" d="M-17 0C-15 -6 -8-12 0-12S15 -6 17 0 8 12 0 12 -15 6-17 0zM-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0z"/><circle r="3.75"/>`};
+const ROADWORKS = `<g transform="translate(0 7) scale(1.6)"><path fill="#fff" d="M0-24 22 15h-44z"/><path fill="#c92231" d="M0-21.5 19.8 13.3h-39.6z"/><path fill="#fff" d="M0-15 13.8 9.3h-27.6z"/><circle cx="-.5" cy="-5.5" r="2.3"/><path fill="none" stroke="#000" stroke-width="2.2" d="M-1-3-3 3-6 8M-3 3 0 8M-1-2 3 2M0-1 6 6"/><path d="M6 3.5 9.5 8.7h-7z"/></g>`;
+function signHtml(limit, size, from, kind) {
+  const n = limit > 99 ? 25 : 35, source = SOURCES[from] ? `<g transform="translate(-29.5 -34.5)"><g fill="#000" opacity=".5" transform="translate(1.5 1.5)">${SOURCES[from]}</g><g fill="#fff">${SOURCES[from]}</g></g>` : "";
+  const face = limit ? `<circle r="36" fill="#c92231"/><circle r="28" fill="#fff"/><text y="${.37 * n}" font-size="${n}">${limit}</text>`
+    : kind === "roadworks" ? ROADWORKS : `<circle r="36" fill="#fff"/><path stroke="#333" stroke-width="7" d="M-23 23 23-23"/><circle r="34.5" fill="none" stroke="#333" stroke-width="2"/>`;
+  return `<svg class="sign" viewBox="-36 -36 72 72" width="${size}" height="${size}" aria-hidden="true">${face}${source}</svg>`;
+}
 
-// The limits at that time: [where from, km/h], -1 is the end of all limits. Without any of the two, the one Speed Limit Assist had
+// The limits at that time: [name, km/h, where from], -1 is the end of all limits. Without any of the two, the one Speed Limit Assist had
 function posted(t) {
-  const out = [[T.byMap, at(trip.map, t)?.[1]], [T.byCamera, at(trip.camera || [], t)?.[1]]].filter(l => l[1]), own = at(trip.speed, t)?.[3];
+  const out = [[T.byMap, at(trip.map, t)?.[1], "map"], [T.byCamera, at(trip.camera || [], t)?.[1], "camera"]].filter(l => l[1]), own = at(trip.speed, t)?.[3];
   return out.length || !own ? out : [[T.limit, own]];
 }
 function renderTrip() {
@@ -223,7 +233,7 @@ const visible = () => trip.events.filter(e => !view.hidden.has(groupOf(e.kind)))
 function renderEvents() {
   const groups = Object.entries(GROUPS).filter(([, g]) => trip.events.some(e => g.kinds.includes(e.kind)));
   $("#detail .eventcard .chips").innerHTML = groups.map(([id, g]) => `<button class="chip" data-group="${id}" aria-pressed="${!view.hidden.has(id)}"><span class="dot" style="--c:${g.color}"></span>${T.groups[id]} <span class="num">${trip.events.filter(e => g.kinds.includes(e.kind)).length}</span></button>`).join("");
-  const mark = e => e.kind === "sign" || e.kind === "limit" || e.kind === "offer" ? signHtml(e.limit, 12) : `<span style="color:${GROUPS[groupOf(e.kind)].color}">${icon(e.kind === "critical" ? "warning" : e.kind === "bookmark" ? "star" : e.kind)}</span>`;
+  const mark = e => e.kind === "sign" || e.kind === "limit" || e.kind === "offer" ? signHtml(e.limit, 28, e.kind === "sign" || e.source === "car" ? "camera" : e.source, e.sign) : `<span style="color:${GROUPS[groupOf(e.kind)].color}">${icon(e.kind === "critical" ? "warning" : e.kind === "bookmark" ? "star" : e.kind)}</span>`;
   $(".events").innerHTML = visible().map(e => `<li><button data-t="${e.t}"><time class="num">${span(e.t)}</time><span class="mark">${mark(e)}</span><span>${esc(eventText(e))}</span></button></li>`).join("") || `<li class="soft" style="padding:8px">${T.nothingSelected}</li>`;
 }
 function renderFiles() {
@@ -286,7 +296,7 @@ function sync() {
   $("#bandline").setAttribute("aria-valuenow", Math.round(t)); $("#bandline").setAttribute("aria-valuetext", span(t));
   const b = $("[data-a=play]"); if (view.playing !== player.playing) { b.innerHTML = icon(player.playing ? "pause" : "play"); b.setAttribute("aria-label", player.playing ? T.pause : T.play); view.playing = player.playing; }
   $("[data-a=rate]").textContent = `${player.rate}×`; const cam = $("[data-a=cam]"); if (cam) cam.textContent = T.cameras[player.camera];
-  $(".hud").innerHTML = s ? `<span><b>${Math.round(s[1])}</b> <small>km/h</small></span>${posted(t).map(([name, v]) => `<span class="posted">${signHtml(Math.max(v, 0), 17)}<small>${name}</small></span>`).join("")}${s[2] ? `<span class="set">${T.setSpeed}<b>${s[2]}</b></span>` : ""}` : "";
+  $(".hud").innerHTML = s ? `<span><b>${Math.round(s[1])}</b> <small>km/h</small></span>${posted(t).map(([name, v, from]) => `<span class="posted" role="img" aria-label="${name}: ${v > 0 ? v : T.noLimit}">${signHtml(Math.max(v, 0), 44, from)}</span>`).join("")}${s[2] ? `<span class="set">${T.setSpeed}<b>${s[2]}</b></span>` : ""}` : "";
   const m = trip.minutes[player.find(t)], keep = $("[data-a=keep]"); keep.classList.toggle("on", m.kept); keep.innerHTML = `${icon("star")}${m.kept ? T.kept : T.keep}`;
   const list = visible(); let now = -1; list.forEach((e, i) => { if (e.t <= t + .3 && t - e.t < 8) now = i; });
   if (now !== view.now) { view.now = now; const box = $(".events"); [...box.children].forEach((li, i) => li.firstChild.classList?.toggle("now", i === now)); const li = box.children[now]; if (li && player.playing) box.scrollTo({top: li.offsetTop - box.offsetTop - 120, behavior: "smooth"}); }

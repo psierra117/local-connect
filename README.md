@@ -115,7 +115,7 @@ Before a release: raise the number in `VERSION`, describe it in `web/CHANGELOG.m
 
 Our own code is under the [MIT license](LICENSE). It doesn't cover other people's work:
 
-* `schema/` comes from [openpilot and opendbc](https://github.com/commaai/openpilot) (MIT) and [sunnypilot](https://github.com/sunnypilot/sunnypilot).
+* `schema/` and the look of the signs come from [openpilot and opendbc](https://github.com/commaai/openpilot) (MIT) and [sunnypilot](https://github.com/sunnypilot/sunnypilot).
   This software is licensed under a custom license requiring permission for use.
   This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
   So commercial, for-profit or closed source use needs their permission.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.6
+
+* **Signs** look as on the device: a small map or an eye shows where a limit comes from. Roadworks have their own sign in the list.
+
 ## 2027.1.5
 
 * **Updates from GitHub:** press "Check for updates" under Settings. It shows what is new and installs it if you agree. The update folder still works.

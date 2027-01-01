@@ -66,9 +66,8 @@ body:not([data-page=drives]) :is(#list,#detail){display:none}
 .hud{position:absolute;left:14px;top:12px;display:flex;align-items:center;gap:12px;pointer-events:none;text-shadow:0 1px 6px #000c}
 .hud b{font-size:38px;line-height:1;font-weight:600;letter-spacing:-.03em}.hud small{font-size:13px;opacity:.85}
 .hud .set{display:grid;font-size:12px;line-height:1.2}.hud .set b{font-size:19px;letter-spacing:-.01em}
-.hud .posted{display:grid;justify-items:center;gap:3px}.hud .posted small{font-size:11px;line-height:1;opacity:1}
-.sign{display:inline-grid;place-items:center;border-radius:50%;background:#fff;color:#111;border:.15em solid #d3222a;width:2.3em;height:2.3em;font-weight:600;letter-spacing:-.04em;flex:none;text-shadow:none}
-.sign.end{border-color:#333;border-width:.06em;background:linear-gradient(135deg,#fff 46%,#333 46% 54%,#fff 54%)}
+.hud .posted{margin-left:6px;filter:drop-shadow(0 1px 4px #0009)}
+.sign{display:block;overflow:visible;flex:none;text-shadow:none}.sign text{font-weight:600;text-anchor:middle;letter-spacing:-.02em;fill:#000}
 .ctl{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:30px 10px 8px;background:linear-gradient(transparent,#000b)}
 .ctl .mini{position:absolute;left:14px;right:14px;top:6px;height:24px}.ctl .mini::before,.ctl .mini i{content:"";position:absolute;left:0;top:10px;height:4px;border-radius:2px;background:#fff5;width:100%}.ctl .mini i{background:var(--ink)}
 .ctl .mini .head-line{width:0}.ctl .mini .head-line::before{top:6px;left:-6px}
