@@ -215,7 +215,8 @@ function renderTrip() {
     <div class="card stats"><div class="ring"><svg viewBox="0 0 128 128" role="img" aria-label="${T.engagedAria(share(d))}"><g transform="rotate(-90 64 64)">${ring}</g>
         <text x="64" y="66" text-anchor="middle" fill="#e8ecef" font-size="25" font-weight="600">${T.percent(share(d))}</text><text x="64" y="84" text-anchor="middle" fill="#98a3ac" font-size="11">${T.engaged}</text></svg>
       <dl class="num"><span class="dot" style="--c:${COLOR[1]}"></span><dt>${T.states[1]}</dt><dd class="soft">${mins(d.engaged_s)}</dd>
-        <span class="dot" style="--c:${COLOR[2]}"></span><dt>${T.overrides}</dt><dd class="soft">${d.overrides} · ${mins(d.override_s)}</dd>
+        <span class="dot" style="--c:${COLOR[2]}"></span><dt>${T.overrides}</dt><dd class="soft">${mins(d.override_s)}</dd>
+        ${Object.entries(d.overrides).map(([k, [n, s]]) => `<dt class="sub">${T.ways[k]}</dt><dd class="soft">${n}${n && k !== "brake" ? ` · ${mins(s)}` : ""}</dd>`).join("")}
         <span class="dot" style="--c:${COLOR[0]}"></span><dt>${T.states[0]}</dt><dd class="soft">${d.disengages} · ${mins(d.off_s)}</dd></dl></div>
       <div class="facts num"><div><b>${km(d.dist)}</b><span>${T.distance}</span></div><div><b>${mins(d.length)}</b><span>${T.duration}</span></div>
         <div><b>${Math.round(Math.max(0, ...d.speed.map(s => s[1])))} km/h</b><span>${T.top}</span></div></div></div>
@@ -421,7 +422,7 @@ function renderMore() {
       <input type="range" id="limit" min="0" max="${top}" step="${top > 1000 ? 10 : 1}" value="${Math.round(s.limit / 1e9)}">
       <p class="soft">${T.limitNote(num(s.min_free / 1e9, 0))}</p>
       <div class="tools" style="margin-top:16px"><button class="btn main" data-limit disabled>${T.apply}</button></div></div>
-    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<div class="card"><h2>${T.updates}</h2><p class="soft">${T.updatesText}</p><div class="tools" style="margin-top:14px"><button class="btn" data-search>${T.search}</button></div></div><p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a></p></div>`;
+    <div class="card"><h2>${T.device}</h2><p class="soft">${s.paired ? `${T.paired} ${s.received ? T.received(`${day(s.received)}, ${clock(s.received)}`) : T.nothingReceived}` : T.notPaired}</p><div class="pairing">${pairing()}</div></div>${users()}<div class="card"><h2>${T.updates}</h2><p class="soft">${T.updatesText}</p><div class="tools" style="margin-top:14px"><button class="btn" data-search>${T.search}</button></div></div><p class="soft small">${T.version(esc(s.version))} · <a href="#/changelog">${T.changelog}</a> · <a href="https://github.com/psierra117/local-connect" target="_blank" rel="noopener noreferrer">${T.repository}</a></p></div>`;
   $("#limit").oninput = e => { $("#limit-text").textContent = label(+e.target.value); $("[data-limit]").disabled = +e.target.value === Math.round(status.limit / 1e9); };
 }
 // The changelog is written in Markdown: a headline for each version and its points

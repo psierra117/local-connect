@@ -90,7 +90,7 @@ body:not([data-page=drives]) :is(#list,#detail){display:none}
 .ring{display:flex;gap:22px;align-items:center}
 .ring svg{width:128px;height:128px;flex:none}
 .ring dl{margin:0;display:grid;grid-template-columns:auto 1fr auto;gap:9px 10px;align-items:center;flex:1}
-.ring dt,.ring dd{margin:0}.ring dd{text-align:right;white-space:nowrap}
+.ring dt,.ring dd{margin:0}.ring .sub{grid-column:2;color:var(--soft)}.ring dd{text-align:right;white-space:nowrap}
 .facts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .facts b{display:block;font-size:19px;font-weight:600;letter-spacing:-.01em}.facts span{font-size:13px;color:var(--soft)}
 #map{height:380px;border-radius:var(--r);overflow:hidden;background:#0f1316}

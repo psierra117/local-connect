@@ -1,11 +1,12 @@
 // Overview and statistics. Everything is added up here from the totals of the drives
 import {T, LOCALE} from "./text.js";
-import {$, esc, icon, COLOR, date, clock, day, mins, num, km, bytes, share, where, band} from "./base.js";
+import {$, esc, icon, COLOR, HANDS, date, clock, day, mins, num, km, bytes, share, where, band} from "./base.js";
 
 const DAY = 86400, ORDER = [1, 2, 0]; // engaged, override, off from the baseline up
 const counted = trips => trips.filter(d => d.ready && d.dist >= 100);
 const sum = (rows, f) => rows.reduce((a, d) => a + f(d), 0);
 const engagedM = d => d.totals.meters[1] + d.totals.meters[2];
+const WAYS = Object.keys(HANDS), overridesOf = d => WAYS.reduce((a, k) => a + d.totals.overrides[k], 0);
 const part = (rows, ready = Math.max(sum(rows, d => d.length), 1)) => Math.round(100 * sum(rows, d => d.engaged_s + d.override_s) / ready);
 const waiting = trips => { const n = trips.filter(d => !d.ready).length; return n ? `<p class="note soft">${T.analysingCount(n)}</p>` : ""; };
 
@@ -58,7 +59,7 @@ export function renderHome(box, trips, status, cards) {
   const all = counted(trips), last = all[0], now = Date.now() / 1000, today = begin(now, "day"), from = next(today, "day", -6) / 1000, before = next(today, "day", -13) / 1000;
   const week = all.filter(d => d.start >= from), old = all.filter(d => d.start >= before && d.start < from), dist = sum(week, d => d.dist), diff = dist - sum(old, d => d.dist);
   const starred = trips.filter(d => d.kept).slice(0, 4), whole = status.limit || status.used + status.free, pct = b => `${Math.min(100, 100 * b / Math.max(whole, 1))}%`;
-  const facts = d => `<div class="facts num"><div><b>${km(d.dist)}</b><span>${T.distance}</span></div><div><b>${mins(d.length)}</b><span>${T.duration}</span></div><div><b>${T.percent(share(d))}</b><span>${T.engaged}</span></div><div><b>${d.totals.overrides}</b><span>${T.overrides}</span></div></div>`;
+  const facts = d => `<div class="facts num"><div><b>${km(d.dist)}</b><span>${T.distance}</span></div><div><b>${mins(d.length)}</b><span>${T.duration}</span></div><div><b>${T.percent(share(d))}</b><span>${T.engaged}</span></div><div><b>${overridesOf(d)}</b><span>${T.overrides}</span></div></div>`;
   box.innerHTML = `<div class="wide"><h1>${T.home}</h1>${cards}${waiting(trips)}
     ${last ? `<div class="home"><div class="col">
       <a class="card last" href="#/drive/${last.name}">${last.cover === null ? "" : `<video muted playsinline preload="metadata" tabindex="-1" aria-hidden="true" src="/video/${last.name}/${last.cover}/q.mp4#t=5"></video>`}
@@ -83,9 +84,9 @@ export function renderStats(box, trips) {
   const first = Math.min(...rows.map(d => d.start), now), age = (now - first) / DAY, unit = fixed || (age <= 45 ? "day" : age <= 270 ? "week" : "month");
   const chips = `<div class="chips">${Object.keys(RANGES).map(r => `<button class="chip" data-stats="${r}" aria-pressed="${r === range}">${T[r]}</button>`).join("")}</div>`;
   if (!rows.length) { box.innerHTML = `<div class="wide"><h1>${T.stats}</h1>${chips}${waiting(trips)}<p class="soft">${T.statsEmpty}</p></div>`; return; }
-  const list = buckets(rows, unit, first), dist = distances(list, unit), total = sum(rows, d => d.dist), engaged = sum(rows, engagedM), overrides = sum(rows, d => d.totals.overrides);
-  const rate = found => { const m = sum(found, engagedM); return m >= 5000 ? sum(found, d => d.totals.overrides) / (m / 1e5) : null; }, one = v => num(v, 1);
-  const rates = list.map(({at, found}) => { const r = rate(found); return {label: bucketName(at, unit, true), name: bucketName(at, unit), rate: r, values: [r ?? 0], tip: `${bucketName(at, unit)}\n${r === null ? "–" : one(r)}`}; });
+  const list = buckets(rows, unit, first), dist = distances(list, unit), total = sum(rows, d => d.dist), engaged = sum(rows, engagedM);
+  const rate = (found, f = overridesOf) => { const m = sum(found, engagedM); return m >= 5000 ? sum(found, f) / (m / 1e5) : null; }, one = v => num(v, 1);
+  const rates = list.map(({at, found}) => { const r = rate(found), by = WAYS.map(k => rate(found, d => d.totals.overrides[k]) ?? 0); return {label: bucketName(at, unit, true), name: bucketName(at, unit), rate: r, values: by, tip: [bucketName(at, unit), ...(r === null ? ["–"] : [one(r), ...WAYS.map((k, i) => `${T.ways[k]}: ${one(by[i])}`)])].join("\n")}; });
   const speeds = rows[0].totals.speeds.map((_, i) => sum(rows, d => d.totals.speeds[i])), end = speeds.findLastIndex(s => s > 0) + 1, moving = Math.max(speeds.reduce((a, b) => a + b, 0), 1), top = Math.max(...speeds, 1), hours = top > 7200;
   const speedRows = speeds.slice(0, Math.max(end, 1)).map((s, i) => ({label: String(i * 10), name: T.range(i * 10, i < speeds.length - 1 ? i * 10 + 10 : 0), seconds: s, values: [s / (hours ? 3600 : 60)], tip: `${T.range(i * 10, i < speeds.length - 1 ? i * 10 + 10 : 0)}\n${mins(s)} · ${T.percent(Math.round(100 * s / moving))}`}));
   const kinds = Object.keys(T.kinds).map(k => [T.kinds[k], sum(rows, d => d.totals.events[k] || 0)]).filter(k => k[1]);
@@ -99,8 +100,9 @@ export function renderStats(box, trips) {
       ${table([T.when, T.total, ...ORDER.map(s => T.states[s])], dist.filter(r => r.values.some(Boolean)).map(r => [r.name, km(1000 * r.values.reduce((a, b) => a + b, 0)), ...r.values.map(v => km(1000 * v))]))}</div>
     <div class="two"><div class="card"><h2>${T.speeds} <small class="soft">${hours ? "h" : "min"}</small></h2>${bars(speedRows, ["#5b9bd5"], {name: T.speeds, every: speedRows.length > 9 ? 2 : 1, format: v => num(v, v % 1 ? 1 : 0)})}
         <p class="soft small">km/h. ${T.speedsNote(mins(sum(rows, d => d.totals.standing)))}</p>${table([T.speed, T.duration, T.share], speedRows.map(r => [r.name, mins(r.seconds), `${T.percent(Math.round(100 * r.seconds / moving))}`]))}</div>
-      <div class="card"><h2>${T.per100}</h2>${bars(rates, ["#5b9bd5"], {name: T.per100, format: v => num(v, v % 1 ? 1 : 0)})}
-        <p class="soft small">${T.per100Note}</p>${table([T.when, T.per100], rates.filter(r => r.rate !== null).map(r => [r.name, one(r.rate)]))}</div></div>
+      <div class="card"><h2>${T.per100}</h2>${bars(rates, Object.values(HANDS), {name: T.per100, format: v => num(v, v % 1 ? 1 : 0)})}
+        <div class="legend num">${WAYS.map(k => `<span><span class="dot" style="--c:${HANDS[k]}"></span>${T.ways[k]} ${rate(rows) === null ? "" : one(rate(rows, d => d.totals.overrides[k]))}</span>`).join("")}</div>
+        <p class="soft small">${T.per100Note}</p>${table([T.when, T.total, ...WAYS.map(k => T.ways[k])], rates.filter(r => r.rate !== null).map(r => [r.name, one(r.rate), ...r.values.map(one)]))}</div></div>
     <div class="two"><div class="col"><div class="card"><h2>${T.events}</h2><table class="files num"><tr><th></th><th>${T.count}</th><th>/ 100 km</th></tr>${kinds.map(([n, c]) => `<tr><td>${n}</td><td>${num(c, 0)}</td><td class="soft">${one(c / (total / 1e5))}</td></tr>`).join("")}</table><p class="soft small">${T.eventsNote}</p></div>
         <div class="card"><h2>${T.records}</h2><ul class="plain">${records.map(([n, d, f]) => `<li><a href="#/drive/${d.name}"><span>${n}<small class="soft num">${date(d.start, {day: "numeric", month: "long"})} · ${esc(where(d))}</small></span><b class="num">${f(d)}</b></a></li>`).join("")}</ul></div></div>
       <div class="card"><h2>${T.routes}</h2>${often.length ? `<ul class="plain">${often.map(([n, r]) => `<li><div><span>${esc(n)}<small class="soft num">${km(sum(r, d => d.dist) / r.length)} · ${mins(sum(r, d => d.length) / r.length)} ${T.average}</small></span><b class="num">${r.length}×</b></div></li>`).join("")}</ul>` : `<p class="soft">${T.noRoutes}</p>`}</div></div>

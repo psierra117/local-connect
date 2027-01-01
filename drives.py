@@ -143,6 +143,7 @@ SPEED_STEP, SPEED_STEPS, STANDING = 10, 20, 1.  # km/h
 def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
   """parts: minute, size, time stamp, analysis. From here on times count from the first minute there is"""
   minutes, speed, states, track, events, limits, roads = [], [], [], [], [], [], []
+  overrides, released = {k: [0, 0.] for k in ("steer", "gas", "brake")}, dict.fromkeys(("steer", "gas", "brake"), -1e9)
   offset = dist = 0.
   start, seen, last = None, set(), {}
   # A device without a battery for its clock starts with a wrong date. GPS tells it, often only after a few minutes
@@ -178,6 +179,11 @@ def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
       if e.get("id") is not None:
         seen.add(e["id"])
       events.append({k: v for k, v in e.items() if k != "id"} | {"t": round(t, 2)})
+    for kind, spans in a.get("hands", {}).items():
+      for begins, ends_at in spans:
+        overrides[kind][0] += offset + begins - released[kind] > PAUSE  # letting go for a moment is not a new override
+        overrides[kind][1] += ends_at - begins
+        released[kind] = offset + ends_at
     dist += a.get("dist", 0.)
     offset += length
   if len(states) > 1 and states[1][0] == 0.:
@@ -189,7 +195,7 @@ def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
   return {"timed": timed, "map": limits, "camera": camera, "start": start, "end": minutes[-1]["start"] + minutes[-1]["length"], "length": round(offset, 1), "dist": round(dist), "minutes": minutes,
           "speed": speed, "states": states, "track": track, "events": events,
           "engaged_s": times[ON], "override_s": times[OVERRIDE], "off_s": times[OFF],
-          "overrides": count_overrides(states, offset), "disengages": stops,
+          "overrides": {k: [n, round(s, 1)] for k, (n, s) in overrides.items()}, "disengages": stops,
           "alerts": sum(e["kind"] in ("warning", "critical") for e in events)}
 
 
@@ -212,17 +218,7 @@ def totals(drive: dict) -> dict:
   for e in drive["events"]:
     kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
   return {"meters": [round(m * scale) for m in meters], "speeds": [round(s) for s in speeds], "standing": round(standing), "events": kinds,
-          "top": round(max((s[1] for s in drive["speed"]), default=0)), "overrides": drive["overrides"], "disengages": drive["disengages"]}
-
-
-def count_overrides(states: list, length: float) -> int:
-  """Letting go for a moment while steering or accelerating is not a new override"""
-  count, last = 0, -PAUSE - 1
-  for (begin, state), end in zip(states, [s[0] for s in states[1:]] + [length], strict=True):
-    if state == OVERRIDE:
-      count += begin - last > PAUSE
-      last = end
-  return count
+          "top": round(max((s[1] for s in drive["speed"]), default=0)), "overrides": {k: v[0] for k, v in drive["overrides"].items()}, "disengages": drive["disengages"]}
 
 
 def coarse(states: list, length: float, parts: int = 160) -> list:

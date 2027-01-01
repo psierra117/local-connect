@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027.1.7
+
+* **Overrides** are divided into steering, accelerator and brake, in the statistics and for each drive. Braking that ends the cruise control wasn't counted before. All drives are analysed again after the update, which takes a while.
+* **Link** to this project at the bottom of the settings.
+
 ## 2027.1.6
 
 * **Signs** look as on the device: a small map or an eye shows where a limit comes from. Roadworks have their own sign in the list.

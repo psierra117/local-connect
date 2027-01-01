@@ -217,8 +217,21 @@ def test_interrupted_analysis_is_tried_once_more(tmp_path):
     analysis.store(analysis.target(a.results, f), {"v": analysis.VERSION, "failed": True} | state); called.clear(); a.catch_up([f]); assert len(called) == expected, state
 
 def test_overrides_are_counted():
-  import drives
-  assert drives.count_overrides([[0, 0], [5, 1], [6, 2], [7, 1], [8.5, 2], [9, 1], [20, 2]], 30) == 2 and drives.count_overrides([[0, 2]], 3) == 1
+  import analysis, drives
+  def minute(*rows):
+    """rows: until when, cruise, lateral, steering, gas, brake, speed"""
+    h, t = analysis.Hands(), 0.
+    for until, *row in rows:
+      while t < until: h.update(t, *row); t = round(t+.1, 1)
+    return {"length": 60., "hands": h.spans}
+  def count(*minutes): return {k: v[0] for k, v in drives.combine([(i, 1, 0., m) for i, m in enumerate(minutes)])["overrides"].items()}
+  on, mads, off = (1, 1), (0, 1), (0, 0)
+  assert count(minute((1, *on, 1, 0, 0, 20), (2, *on, 0, 0, 0, 20), (3, *on, 1, 1, 0, 20), (9, *on, 0, 0, 0, 20), (10, *mads, 1, 1, 0, 20), (20, *off, 1, 1, 1, 20))) == {"steer": 2, "gas": 1, "brake": 0}
+  assert count(minute((1, *on, 0, 0, 0, 20), (1.2, *mads, 0, 0, 0, 20), (5, *mads, 0, 0, 1, 20)))["brake"] == 1                    # off before the pedal shows up
+  assert count(minute((1, *on, 0, 0, 0, 20), (1.2, *on, 0, 0, 1, 20), (5, *mads, 0, 0, 1, 20), (9, *mads, 0, 0, 0, 20), (10, *mads, 0, 0, 1, 20)))["brake"] == 1
+  assert count(minute((1, *on, 0, 0, 0, 0), (5, *on, 0, 0, 1, 0), (9, *on, 0, 0, 1, 5)))["brake"] == 0                           # holding it
+  assert count(minute((3, *on, 0, 0, 1, 20)))["brake"] == 0                                                                       # pressed since the minute before
+  end, start = minute((55, *on, 0, 0, 0, 20), (60, *on, 1, 0, 0, 20)), minute((3, *on, 1, 0, 0, 20)); assert count(end, start)["steer"] == 1
 
 
 def old_client():

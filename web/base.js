@@ -17,6 +17,7 @@ export const ICONS = {
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 export const COLOR = ["#56616a", "#3fa35a", "#5b9bd5"];
 // Groups for the filter and the color of the marks
+export const HANDS = {steer: "#5b9bd5", gas: "#c98500", brake: "#d55181"};  // how the driver overrides
 export const GROUPS = {
   sign: {color: "#e0484a", kinds: ["sign"]}, limit: {color: "#c98a2b", kinds: ["limit", "offer"]},
   slow: {color: "#9887ef", kinds: ["curve", "junction"]}, coast: {color: "#00a888", kinds: ["coast"]},

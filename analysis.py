@@ -8,11 +8,12 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = 6
+VERSION = 7
 TRIES = 2
 HIGHEST_SIGN = 130  # km/h, a higher value stands for "no speed limit"
 FPS = 20
 OFF, ON, OVERRIDE = 0, 1, 2
+TOOK_OVER_S, ROLLING = .5, 1.  # braking counts up to that long after the cruise control went off, and from that speed in m/s
 STEP_S = .5  # between two values of the speed chart
 
 _log = None
@@ -70,11 +71,35 @@ class Edge:
     return new
 
 
+class Hands:
+  """When the driver steers, accelerates or brakes although the system does it: [begin, end] of each time"""
+  def __init__(self):
+    self.spans: dict[str, list] = {"steer": [], "gas": [], "brake": []}
+    self._on: set[str] = set()
+    self._cruise_t, self._braking = -1e9, True  # a pedal that is already pressed when the log begins is no new one
+
+  def update(self, t: float, cruise: bool, lateral: bool, steering: bool, gas: bool, braking: bool, v: float) -> None:
+    if cruise:
+      self._cruise_t = t
+    # the brake turns the cruise control off at once, often before the log shows the pedal
+    took_over = "brake" in self._on or (not self._braking and v > ROLLING and t - self._cruise_t <= TOOK_OVER_S)
+    self._braking = braking
+    for kind, on in (("steer", steering and (cruise or lateral)), ("gas", gas and cruise), ("brake", braking and took_over)):
+      if on and kind in self._on:
+        self.spans[kind][-1][1] = t
+      elif on:
+        self.spans[kind].append([t, t])
+        self._on.add(kind)
+      else:
+        self._on.discard(kind)
+
+
 def small_log(path: Path) -> dict:
   start = first = last = None
   frames = 0
   wall_gps = wall_clock = None
   cruise = mads = ""
+  hands = Hands()
   limit = target = setting = 0
   source = ""
   speed, states, events = [], [], []
@@ -108,6 +133,7 @@ def small_log(path: Path) -> dict:
       if v_last is not None:
         dist += c.vEgo * min(t - v_last, 1.)
       v_last = t
+      hands.update(t, cruise in ("enabled", "overriding"), mads in ("enabled", "overriding"), c.steeringPressed, c.gasPressed, c.brakePressed, c.vEgo)
       setting = round(c.vCruiseCluster or c.vCruise) if c.cruiseState.enabled or cruise in ("enabled", "overriding") else 0
       if not speed or t - speed[-1][0] >= STEP_S - .05:
         speed.append([t, round(c.vEgo * 3.6, 1), setting if 0 < setting < 250 else 0, limit])
@@ -168,7 +194,7 @@ def small_log(path: Path) -> dict:
   gps = wall_gps is not None and wall_gps + start > 1.7e9
   wall = wall_gps if gps else wall_clock
   return {"mono": start, "start": round(start + wall, 1) if wall is not None else None, "gps": gps, "length": round(length, 2), "dist": round(dist, 1),
-          "speed": rel(speed), "states": rel(states), "map": rel(limits), "roads": rel(roads),
+          "speed": rel(speed), "states": rel(states), "hands": {k: [[a[0], b[0]] for a, b in zip(rel(spans), rel([s[1:] for s in spans]), strict=True)] for k, spans in hands.spans.items()}, "map": rel(limits), "roads": rel(roads),
           "track": [[t, round(a, 6), round(o, 6)] for t, a, o in rel(track)], "events": events}
 
 

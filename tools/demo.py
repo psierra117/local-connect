@@ -68,7 +68,7 @@ def drive(start: float, a: str, b: str, km: float, rng: random.Random, camera: b
   minutes, driven, last_limit = [], 0., 0
   for first in range(0, len(rows), 120):
     part = rows[first:first + 120]
-    m: dict = {"v": analysis.VERSION, "start": start + first / 2, "length": len(part) / 2, "dist": 0., "speed": [], "states": [], "track": [], "events": [], "large": True,
+    m: dict = {"v": analysis.VERSION, "start": start + first / 2, "length": len(part) / 2, "dist": 0., "speed": [], "states": [], "hands": {"steer": [], "gas": [], "brake": []}, "track": [], "events": [], "large": True,
                "gps": True, "map": [], "roads": [], "camera": camera}
     for k, (v, limit) in enumerate(part):
       t, state = k / 2, states[first + k]
@@ -77,6 +77,15 @@ def drive(start: float, a: str, b: str, km: float, rng: random.Random, camera: b
       driven += v
       if not m["states"] or m["states"][-1][1] != state:
         m["states"].append([t, state])
+        way = rng.choices(("steer", "gas"), (4, 1))[0]
+        if state == 1 and k and rng.random() < .2:
+          m["hands"]["brake"].append([t, t + 2.])
+      if state == 2:
+        spans = m["hands"][way]
+        if spans and spans[-1][1] == t:
+          spans[-1][1] = t + .5
+        else:
+          spans.append([t, t + .5])
       if k % 4 == 0:
         f = driven / total
         side = math.sin(f * math.pi) * bend + .012 * math.sin(f * 19) * math.sin(f * math.pi)
