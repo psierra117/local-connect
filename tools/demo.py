@@ -106,6 +106,25 @@ def drive(start: float, a: str, b: str, km: float, rng: random.Random, camera: b
   return minutes
 
 
+def recordings(minutes: list[dict], rng: random.Random, mono: float) -> list[list[dict]]:
+  """As the device stores them: a new recording where video stops or starts, or after a stop on the way"""
+  out, t = [[]], mono
+  hidden = rng.randrange(2, len(minutes) - 2) if len(minutes) > 8 and rng.random() < .5 else None
+  stop = rng.randrange(1, len(minutes) - 1) if len(minutes) > 8 and rng.random() < .3 else None
+  late = 0.
+  for i, m in enumerate(minutes):
+    if i == stop and i != hidden:
+      late = 60. * rng.randint(5, 40)
+      t += late
+    m["start"] += late
+    if i in (stop, hidden, hidden + 1 if hidden else None):
+      out.append([])
+    m |= {"mono": t, "clock": m["start"] - t, "paused": i == hidden, "fix": t}
+    t += m["length"]
+    out[-1].append(m)
+  return out
+
+
 def film(path: Path) -> None:
   """A drawn road, so that there is something to play"""
   w, h = 526, 330
@@ -154,19 +173,21 @@ def main() -> None:
         plans.append(("Northgate", 19., 20.2))
       for goal, there, back in plans:
         for a, b, hour in (("Oakfield", goal, there), (goal, "Oakfield", back)):
-          name = f"{number:08x}--{rng.randrange(16 ** 10):010x}"
           minutes = drive(day + hour * 3600 + rng.randint(-900, 900), a, b, ROUTES["Oakfield", goal] * rng.uniform(.97, 1.03), rng, number % 4 > 0)
-          for n, m in enumerate(minutes):
-            folder = data / "comma" / name / str(n)
-            folder.mkdir(parents=True)
-            for file, size in (("qlog.zst", 460_000), ("rlog.zst", 9_000_000), ("fcamera.hevc", 37_000_000), ("ecamera.hevc", 37_000_000)):
-              with open(folder / file, "wb") as f:
-                f.truncate(size)  # takes no space
-            (folder / "qcamera.ts").hardlink_to(Path(tmp) / "film.ts")
-            analysis.store(config / "analysis" / name / f"{n}.json", m)
-          if number in (150, 161):
-            kept += [f"{name}/{n}" for n in range(2, 6)]
-          number += 1
+          for k, part in enumerate(recordings(minutes, rng, 1000. * number)):
+            name = f"{number:08x}--{rng.randrange(16 ** 10):010x}"
+            for n, m in enumerate(part):
+              folder = data / "comma" / name / str(n)
+              folder.mkdir(parents=True)
+              for file, size in (("qlog.zst", 460_000), ("rlog.zst", 9_000_000), *(() if m["paused"] else (("fcamera.hevc", 37_000_000), ("ecamera.hevc", 37_000_000)))):
+                with open(folder / file, "wb") as f:
+                  f.truncate(size)  # takes no space
+              if not m["paused"]:
+                (folder / "qcamera.ts").hardlink_to(Path(tmp) / "film.ts")
+              analysis.store(config / "analysis" / name / f"{n}.json", m)
+            if k == 0 and ago in (2, 9):
+              kept += [f"{name}/{n}" for n in range(1, 5)]
+            number += 1
     s = server.Server(("127.0.0.1", 8448), config, data, "", 0)
     s.drives._place = lambda lat, lon: min(PLACES, key=lambda p: math.dist(PLACES[p], (lat, lon)))
     s.users.set("demo", "demo-demo", new=True)

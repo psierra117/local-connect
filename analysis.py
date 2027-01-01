@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = 7
+VERSION = 8
 TRIES = 2
 HIGHEST_SIGN = 130  # km/h, a higher value stands for "no speed limit"
 FPS = 20
@@ -105,6 +105,7 @@ def small_log(path: Path) -> dict:
   speed, states, events = [], [], []
   limits, roads = [], []  # the map's limit (-1: none, the end of all limits) and the road, each time they change
   raw, fused = [], []
+  encoder = set()  # whether the videos should have been recorded
   dist = 0.
   v_last = None
   alert = ""
@@ -178,6 +179,8 @@ def small_log(path: Path) -> dict:
         limits.append([t, here])
       if m.roadName and (not roads or roads[-1][1] != m.roadName):
         roads.append([t, m.roadName])
+    elif kind == "managerState":
+      encoder |= {p.shouldBeRunning for p in e.managerState.processes if p.name == "encoderd"}
     elif kind == "userBookmark":
       event(t, "bookmark")
   if first is None:
@@ -193,7 +196,7 @@ def small_log(path: Path) -> dict:
     e["t"] = round(min(max(e["t"] - start, 0.), length), 2)
   gps = wall_gps is not None and wall_gps + start > 1.7e9
   wall = wall_gps if gps else wall_clock
-  return {"mono": start, "start": round(start + wall, 1) if wall is not None else None, "gps": gps, "length": round(length, 2), "dist": round(dist, 1),
+  return {"mono": start, "start": round(start + wall, 1) if wall is not None else None, "gps": gps, "clock": wall_clock, "paused": encoder == {False} and not frames, "fix": raw[0][0] if raw else None, "length": round(length, 2), "dist": round(dist, 1),
           "speed": rel(speed), "states": rel(states), "hands": {k: [[a[0], b[0]] for a, b in zip(rel(spans), rel([s[1:] for s in spans]), strict=True)] for k, spans in hands.spans.items()}, "map": rel(limits), "roads": rel(roads),
           "track": [[t, round(a, 6), round(o, 6)] for t, a, o in rel(track)], "events": events}
 

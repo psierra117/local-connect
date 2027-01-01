@@ -62,7 +62,7 @@ export function renderHome(box, trips, status, cards) {
   const facts = d => `<div class="facts num"><div><b>${km(d.dist)}</b><span>${T.distance}</span></div><div><b>${mins(d.length)}</b><span>${T.duration}</span></div><div><b>${T.percent(share(d))}</b><span>${T.engaged}</span></div><div><b>${overridesOf(d)}</b><span>${T.overrides}</span></div></div>`;
   box.innerHTML = `<div class="wide"><h1>${T.home}</h1>${cards}${waiting(trips)}
     ${last ? `<div class="home"><div class="col">
-      <a class="card last" href="#/drive/${last.name}">${last.cover === null ? "" : `<video muted playsinline preload="metadata" tabindex="-1" aria-hidden="true" src="/video/${last.name}/${last.cover}/q.mp4#t=5"></video>`}
+      <a class="card last" href="#/drive/${last.name}">${last.cover === null ? "" : `<video muted playsinline preload="metadata" tabindex="-1" aria-hidden="true" src="/video/${last.cover}/q.mp4#t=5"></video>`}
         <div class="body"><h2>${T.lastTrip}</h2><p class="lead">${esc(where(last))}</p><p class="soft num">${day(last.start)}, ${clock(last.start)} – ${clock(last.end)}</p>${band(last.states, last.length)}${facts(last)}</div></a>
       ${all.length > 1 ? `<div><div class="heading"><h2>${T.recent}</h2><a href="#/drives">${T.allTrips}</a></div>${all.slice(1, 5).map(row).join("")}</div>` : ""}
     </div><div class="col">
@@ -83,7 +83,7 @@ export function renderStats(box, trips) {
   const open = [...box.querySelectorAll("details")].map(d => d.open), all = counted(trips), now = Date.now() / 1000, [days, fixed] = RANGES[range], since = days ? next(begin(now, "day"), "day", 1 - days) / 1000 : 0, rows = all.filter(d => d.start >= since);
   const first = Math.min(...rows.map(d => d.start), now), age = (now - first) / DAY, unit = fixed || (age <= 45 ? "day" : age <= 270 ? "week" : "month");
   const chips = `<div class="chips">${Object.keys(RANGES).map(r => `<button class="chip" data-stats="${r}" aria-pressed="${r === range}">${T[r]}</button>`).join("")}</div>`;
-  if (!rows.length) { box.innerHTML = `<div class="wide"><h1>${T.stats}</h1>${chips}${waiting(trips)}<p class="soft">${T.statsEmpty}</p></div>`; return; }
+  if (!rows.length) { box.innerHTML = `<div class="wide"><h1>${T.stats}</h1>${chips}${waiting(trips)}<p class="soft">${T.statsEmpty}</p></div>`; return [[], range]; }
   const list = buckets(rows, unit, first), dist = distances(list, unit), total = sum(rows, d => d.dist), engaged = sum(rows, engagedM);
   const rate = (found, f = overridesOf) => { const m = sum(found, engagedM); return m >= 5000 ? sum(found, f) / (m / 1e5) : null; }, one = v => num(v, 1);
   const rates = list.map(({at, found}) => { const r = rate(found), by = WAYS.map(k => rate(found, d => d.totals.overrides[k]) ?? 0); return {label: bucketName(at, unit, true), name: bucketName(at, unit), rate: r, values: by, tip: [bucketName(at, unit), ...(r === null ? ["–"] : [one(r), ...WAYS.map((k, i) => `${T.ways[k]}: ${one(by[i])}`)])].join("\n")}; });
@@ -96,6 +96,7 @@ export function renderStats(box, trips) {
   const tile = (value, label) => `<div class="card tile"><span>${label}</span><b>${value}</b></div>`;
   box.innerHTML = `<div class="wide"><h1>${T.stats}</h1>${chips}${waiting(trips)}
     <div class="tiles">${tile(km(total), T.distance)}${tile(mins(sum(rows, d => d.length)), T.drivingTime)}${tile(`${T.percent(part(rows))}`, T.engaged)}${tile(rate(rows) === null ? "–" : one(rate(rows)), T.per100)}${tile(rows.length, T.trips)}</div>
+    <div class="card"><h2>${T.allWays}</h2><div id="allways"></div><p class="soft small">${T.allWaysNote}</p></div>
     <div class="card"><h2>${T.per[unit]} <small class="soft">km</small></h2>${bars(dist, ORDER.map(s => COLOR[s]), {name: T.per[unit]})}${legend()}
       ${table([T.when, T.total, ...ORDER.map(s => T.states[s])], dist.filter(r => r.values.some(Boolean)).map(r => [r.name, km(1000 * r.values.reduce((a, b) => a + b, 0)), ...r.values.map(v => km(1000 * v))]))}</div>
     <div class="two"><div class="card"><h2>${T.speeds} <small class="soft">${hours ? "h" : "min"}</small></h2>${bars(speedRows, ["#5b9bd5"], {name: T.speeds, every: speedRows.length > 9 ? 2 : 1, format: v => num(v, v % 1 ? 1 : 0)})}
@@ -108,5 +109,6 @@ export function renderStats(box, trips) {
       <div class="card"><h2>${T.routes}</h2>${often.length ? `<ul class="plain">${often.map(([n, r]) => `<li><div><span>${esc(n)}<small class="soft num">${km(sum(r, d => d.dist) / r.length)} · ${mins(sum(r, d => d.length) / r.length)} ${T.average}</small></span><b class="num">${r.length}×</b></div></li>`).join("")}</ul>` : `<p class="soft">${T.noRoutes}</p>`}</div></div>
     <p class="soft small">${T.statsNote}</p></div>`;
   box.querySelectorAll("details").forEach((d, i) => { d.open = !!open[i]; });
+  return [rows, range];
 }
 export const setRange = r => { range = r; };

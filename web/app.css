@@ -70,7 +70,7 @@ body:not([data-page=drives]) :is(#list,#detail){display:none}
 .sign{display:block;overflow:visible;flex:none;text-shadow:none}.sign text{font-weight:600;text-anchor:middle;letter-spacing:-.02em;fill:#000}
 .ctl{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:6px;padding:30px 10px 8px;background:linear-gradient(transparent,#000b)}
 .ctl .mini{position:absolute;left:14px;right:14px;top:6px;height:24px}.ctl .mini::before,.ctl .mini i{content:"";position:absolute;left:0;top:10px;height:4px;border-radius:2px;background:#fff5;width:100%}.ctl .mini i{background:var(--ink)}
-.ctl .mini .head-line{width:0}.ctl .mini .head-line::before{top:6px;left:-6px}
+.ctl .mini u{position:absolute;top:10px;height:4px}.ctl .mini .head-line{width:0}.ctl .mini .head-line::before{top:6px;left:-6px}
 .ctl button{width:44px;height:44px;display:grid;place-items:center;border-radius:50%}.ctl button:hover{background:#fff2}
 .ctl .time{white-space:nowrap;margin:0 auto 0 4px;font-size:14px}
 .ctl .text{width:auto;padding:0 12px;border-radius:22px;font-weight:500;font-size:14px}
@@ -94,6 +94,8 @@ body:not([data-page=drives]) :is(#list,#detail){display:none}
 .facts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .facts b{display:block;font-size:19px;font-weight:600;letter-spacing:-.01em}.facts span{font-size:13px;color:var(--soft)}
 #map{height:380px;border-radius:var(--r);overflow:hidden;background:#0f1316}
+#allways,.allmap{height:420px}.allmap{border-radius:12px;overflow:hidden;background:#0f1316}
+.hatch,.mini u{background:repeating-linear-gradient(135deg,#e8ecef 0 1.5px,#12161a 1.5px 4.5px)}.hatch{display:inline-block;width:16px;height:10px;border-radius:2px}
 .maplibregl-ctrl-attrib{background:#0b0e11b0!important;color:var(--soft)!important;font-size:11px}.maplibregl-ctrl-attrib a{color:inherit!important}
 .maplibregl-ctrl-attrib-button{filter:invert(.8)}
 .here{width:18px;height:18px;border-radius:50%;background:var(--ink);border:4px solid var(--page);box-shadow:0 0 0 2px var(--ink)}
@@ -156,6 +158,6 @@ dialog::backdrop{background:#000a}dialog p{margin:10px 0 20px;color:var(--soft)}
   #nav{top:auto;right:0;width:auto;flex-direction:row;gap:4px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));border:0;border-top:1px solid var(--line);background:#12161af5}
   #nav a{flex:1;padding:7px 2px 5px;font-size:11.5px}#nav .new{right:calc(50% - 18px);top:5px}
   .tiles{grid-template-columns:repeat(2,1fr)}.tile:first-child{grid-column:1/-1}.tile:first-child b{font-size:34px}.last .facts{grid-template-columns:repeat(2,1fr)}.hero{font-size:42px}
-  #map{height:320px}
+  #map,#allways,.allmap{height:320px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

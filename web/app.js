@@ -108,7 +108,11 @@ class Player {
   get now() { return this.videos[0]; }
   get minute() { return this.drive.minutes[this.index]; }
   find(t) { return Math.max(this.drive.minutes.findLastIndex(m => m.t <= t + .001), 0); }
-  source(i) { const m = this.drive.minutes[i]; return m?.cameras.includes(this.camera) ? `/video/${this.drive.name}/${m.n}/${this.camera}.mp4` : ""; }
+  source(i) { const m = this.drive.minutes[i]; return m?.cameras.includes(this.camera) ? `/video/${m.key}/${this.camera}.mp4` : ""; }
+  none(on) { // no picture here, and why
+    const box = $(".none", this.stage), why = this.minute?.paused; box.hidden = !on;
+    if (on) box.innerHTML = why ? `<b>${T.paused}</b><span>${T.pausedWhy[why]}</span>` : `<b>${T.noVideo}</b><span>${T.noVideoText}</span>`;
+  }
   put(video, src) { if (video.dataset.src === src) return; video.dataset.src = src; video.onloadedmetadata = null; src ? video.src = src : video.removeAttribute("src"); video.load(); }
   inside(t) { return Math.min(Math.max(t, 0), this.drive.length - .05); }
   seek(t) {
@@ -131,7 +135,7 @@ class Player {
         if (this.chasing !== own) return;
         if (ok && !same) this.videos.reverse();
       }
-      this.index = i; this.videos[1].classList.remove("show"); this.now.classList.toggle("show", ok); $(".none", this.stage).hidden = ok;
+      this.index = i; this.videos[1].classList.remove("show"); this.now.classList.toggle("show", ok); this.none(!ok);
     }
     if (this.chasing === own) this.chasing = null;
   }
@@ -140,7 +144,7 @@ class Player {
     if (changed && src && this.videos[1].dataset.src === src) this.videos.reverse();
     this.put(this.now, src);
     this.videos[1].onloadedmetadata = null; this.videos[1].pause(); this.videos[1].classList.remove("show"); this.now.classList.toggle("show", !!src);
-    $(".none", this.stage).hidden = !!src;
+    this.none(!src);
     if (src) {
       const go = () => { if (Math.abs(this.now.currentTime - at) > .05) this.now.currentTime = at; this.now.playbackRate = this.rate; if (this.playing) this.now.play().catch(() => this.pause()); };
       this.now.onloadedmetadata = null; this.now.readyState ? go() : this.now.onloadedmetadata = go;
@@ -150,7 +154,7 @@ class Player {
   }
   next() { const m = this.drive.minutes[this.index + 1]; if (!m) return this.pause(); this.time = m.t; this.show(this.index + 1, 0); }
   failed() {
-    if (this.camera === "q") { this.now.classList.remove("show"); $(".none", this.stage).hidden = false; return; }
+    if (this.camera === "q") { this.now.classList.remove("show"); this.none(true); return; }
     toast(T.noBigVideo); this.setCamera("q");
   }
   setCamera(c) { this.camera = c; this.index = -1; this.seek(this.time); }
@@ -187,6 +191,13 @@ function posted(t) {
   const out = [[T.byMap, at(trip.map, t)?.[1], "map"], [T.byCamera, at(trip.camera || [], t)?.[1], "camera"]].filter(l => l[1]), own = at(trip.speed, t)?.[3];
   return out.length || !own ? out : [[T.limit, own]];
 }
+// The parts without video, as [begin, end]
+function unfilmed() {
+  const out = [];
+  for (const m of trip.minutes) if (m.paused) { if (out.at(-1)?.[1] >= m.t - .1) out.at(-1)[1] = m.t + m.length; else out.push([m.t, m.t + m.length]); }
+  return out;
+}
+const MIN_HATCH = 6; // px, a few seconds would be invisible in a long drive
 function renderTrip() {
   const d = trip, hasMap = d.map.some(l => l[1] > 0), cams = [...new Set(d.minutes.flatMap(m => m.cameras))], total = Math.max(d.length, 1);
   const arc = 2 * Math.PI * 52, parts = [[d.engaged_s, COLOR[1]], [d.override_s, COLOR[2]], [d.off_s, COLOR[0]]];
@@ -194,17 +205,17 @@ function renderTrip() {
   const ring = parts.map(([s, c]) => { const l = arc * s / total, gap = s && s < total ? 2 : 0, out = `<circle cx="64" cy="64" r="52" fill="none" stroke="${c}" stroke-width="15" stroke-dasharray="${Math.max(l - gap, 0)} ${arc}" stroke-dashoffset="${-pos}"/>`; pos += l; return out; }).join("");
   $("#detail").innerHTML = `
   <header class="head"><a class="iconb back" href="#/drives" aria-label="${T.backToList}">${icon("back")}</a>
-    <div><h1>${day(d.start)}</h1><p class="num">${clock(d.start)} – ${clock(d.end)} · ${esc(where(d))}</p></div></header>
+    <div><h1>${day(d.start)}</h1><p class="num">${clock(d.start)} – ${clock(d.end)} · ${esc(where(d))}${d.breaks.length ? ` · ${T.breaks(d.breaks.length, mins(d.breaks.reduce((a, b) => a + b[1], 0)))}` : ""}</p></div></header>
   <div class="grid"><div class="col">
     <div class="stage"><video playsinline muted preload="auto"></video><video playsinline muted preload="auto"></video>
-      <div class="none" hidden><b>${T.noVideo}</b><span>${T.noVideoText}</span></div>
+      <div class="none" hidden></div>
       <button class="tap" aria-label="${T.playPause}"></button><div class="hud num"></div>
-      <div class="ctl"><div class="line mini" id="miniline"><i></i><span class="head-line"></span></div><button data-a="back" aria-label="${T.back10}">${icon("back10")}</button><button data-a="play" aria-label="${T.play}">${icon("play")}</button>
+      <div class="ctl"><div class="line mini" id="miniline"><i></i>${unfilmed().map(([a, b]) => `<u style="left:min(${100 * a / total}%, 100% - ${MIN_HATCH}px);width:max(${100 * (b - a) / total}%, ${MIN_HATCH}px)"></u>`).join("")}<span class="head-line"></span></div><button data-a="back" aria-label="${T.back10}">${icon("back10")}</button><button data-a="play" aria-label="${T.play}">${icon("play")}</button>
         <button data-a="fwd" aria-label="${T.fwd10}">${icon("fwd10")}</button><span class="time num"></span>
         <button class="text num" data-a="rate">1×</button>${cams.length > 1 ? `<button class="text" data-a="cam">${T.cameras.q}</button>` : ""}
         <button data-a="full" aria-label="${T.full}">${icon("full")}</button></div></div>
     <div class="card bandcard"><div class="line" id="bandline" role="slider" tabindex="0" aria-label="${T.timeline}" aria-valuemin="0" aria-valuemax="${Math.round(d.length)}"><canvas></canvas><span class="head-line"></span></div>
-      <div class="legend">${[1, 2, 0].map(s => `<span><span class="dot" style="--c:${COLOR[s]}"></span>${T.states[s]}</span>`).join("")}</div></div>
+      <div class="legend">${[1, 2, 0].map(s => `<span><span class="dot" style="--c:${COLOR[s]}"></span>${T.states[s]}</span>`).join("")}${unfilmed().length ? `<span><span class="hatch"></span>${T.unfilmed}</span>` : ""}</div></div>
     <div class="card tempo"><h2>${T.speed}</h2><div class="line" id="speedline"><canvas></canvas><span class="head-line"></span><div class="tip num"></div></div>
       <div class="legend"><span><i style="--c:#e8ecef"></i>${T.driven}</span><span><i style="--c:#c98a2b"></i>${T.setSpeed}</span><span><i style="--c:#e0484a"></i>${hasMap ? `${T.limit} (${T.byMap})` : T.limit}</span>${d.camera?.some(l => l[1]) ? `<span><i style="--c:#5b9bd5"></i>${T.limit} (${T.byCamera})</span>` : ""}<span>km/h</span></div></div>
     <div class="tools main-tools"><button class="btn" data-a="keep"></button><button class="btn" data-a="clip">${icon("clip")}${T.clip}</button></div>
@@ -238,7 +249,7 @@ function renderEvents() {
   $(".events").innerHTML = visible().map(e => `<li><button data-t="${e.t}"><time class="num">${span(e.t)}</time><span class="mark">${mark(e)}</span><span>${esc(eventText(e))}</span></button></li>`).join("") || `<li class="soft" style="padding:8px">${T.nothingSelected}</li>`;
 }
 function renderFiles() {
-  $("details .inner").innerHTML = `<table class="files">${trip.minutes.map(m => `<tr><td colspan="2" class="soft num">${T.minute} ${m.n} · ${clock(m.start)}${m.kept ? " · ★" : ""}</td></tr>` + m.files.map(([f, s]) => `<tr><td><a href="/file/${trip.name}/${m.n}/${encodeURIComponent(f)}" download>${esc(f)}</a></td><td class="soft num">${bytes(s)}</td></tr>`).join("")).join("")}</table>`;
+  $("details .inner").innerHTML = `<table class="files">${trip.minutes.map((m, i) => `<tr><td colspan="2" class="soft num">${T.minute} ${i} · ${clock(m.start)}${m.kept ? " · ★" : ""}</td></tr>` + m.files.map(([f, s]) => `<tr><td><a href="/file/${m.key}/${encodeURIComponent(f)}" download>${esc(f)}</a></td><td class="soft num">${bytes(s)}</td></tr>`).join("")).join("")}</table>`;
 }
 
 /* ---- Timeline and speed ---- */
@@ -253,6 +264,12 @@ function drawLines() {
   { const [g, w] = canvas($("#bandline"), 46), y = 18, h = 18;
     g.save(); g.beginPath(); g.roundRect(0, y, w, h, 6); g.clip();
     d.states.forEach(([t, s], i) => { g.fillStyle = COLOR[s]; g.fillRect(w * t / L, y, Math.max(w * ((d.states[i + 1]?.[0] ?? L) - t) / L, .6), h); });
+    for (const [a, b] of unfilmed()) {
+      const wide = Math.max(w * (b - a) / L, MIN_HATCH), x = Math.min(w * a / L, w - wide);
+      g.save(); g.beginPath(); g.rect(x, y, wide, h); g.clip(); g.fillStyle = "#12161a"; g.fillRect(x, y, wide, h);
+      g.strokeStyle = "#e8ecef"; g.lineWidth = 1.5; g.beginPath(); for (let i = Math.floor(x / 5) * 5 - h; i < x + wide; i += 5) { g.moveTo(i, y + h); g.lineTo(i + h, y); } g.stroke(); g.restore();
+    }
+    g.fillStyle = "#12161a"; for (const [t] of d.breaks) g.fillRect(w * t / L - 2, y, 4, h);
     g.restore();
     for (const m of d.minutes) if (m.kept) { g.fillStyle = "#f0c04f"; g.fillRect(w * m.t / L + 1, y + h + 5, Math.max(w * m.length / L - 2, 2), 4); }
     for (const e of visible()) { g.fillStyle = GROUPS[groupOf(e.kind)].color; g.beginPath(); g.arc(Math.min(Math.max(w * e.t / L, 4), w - 4), 8, 3.6, 0, 7); g.fill(); g.strokeStyle = "#12161a"; g.lineWidth = 1.5; g.stroke(); } }
@@ -314,25 +331,27 @@ function position(t) {
 function pieces() {
   const out = []; let run = null, before = null;
   for (const p of trip.track) {
-    const s = at(trip.states, p[0])?.[1] ?? 0, here = [p[2], p[1]], jump = before && p[0] - before[0] > 8;
+    const s = at(trip.states, p[0])?.[1] ?? 0, here = [p[2], p[1]], jump = before && (p[0] - before[0] > 8 || trip.breaks.some(([t]) => t > before[0] && t <= p[0]));
     if (!run || run.s !== s || jump) { run = {s, c: run && !jump ? [run.c.at(-1), here] : [here]}; out.push(run); } else run.c.push(here);
     before = p;
   }
   return {type: "FeatureCollection", features: out.filter(r => r.c.length > 1).map(r => ({type: "Feature", properties: {s: r.s}, geometry: {type: "LineString", coordinates: r.c}}))};
 }
-function openMap() {
-  view.map?.remove(); const box = $("#map");
-  if (!trip.track.length) { box.innerHTML = `<div class="empty">${T.noPosition}</div>`; return; }
-  const bounds = trip.track.reduce((b, p) => b.extend([p[2], p[1]]), new maplibregl.LngLatBounds());
+function newMap(box, bounds) {
   const flavor = {...basemaps.namedFlavor("dark"), background: "#0f1316", earth: "#12171b", water: "#0c1a24", park_a: "#121c18", park_b: "#121c18", wood_a: "#121c18", wood_b: "#121c18", buildings: "#171d22",
     minor_a: "#262e35", minor_b: "#262e35", minor_service: "#20272d", major: "#343e47", highway: "#414d57", link: "#343e47", city_label: "#b4bec6", city_label_halo: "#0f1316", subplace_label: "#7e8992", subplace_label_halo: "#0f1316", roads_label_minor: "#77828b", roads_label_major: "#87929b"};
   const style = {version: 8, glyphs: `${location.origin}/map/fonts/{fontstack}/{range}.pbf`, sprite: `${location.origin}/map/sprites/dark`,
     sources: status.map ? {map: {type: "vector", url: `pmtiles://${location.origin}/map/map.pmtiles`, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}} : {},
     layers: status.map ? basemaps.layers("map", flavor, {lang: LANG}) : [{id: "empty", type: "background", paint: {"background-color": "#0f1316"}}]};
-  const map = view.map = new maplibregl.Map({container: box, style, bounds, fitBoundsOptions: {padding: 44, maxZoom: 15}, attributionControl: {compact: true}, dragRotate: false, pitchWithRotate: false, cooperativeGestures: matchMedia("(pointer:coarse)").matches,
+  const map = new maplibregl.Map({container: box, style, bounds, fitBoundsOptions: {padding: 44, maxZoom: 15}, attributionControl: {compact: true}, dragRotate: false, pitchWithRotate: false, cooperativeGestures: matchMedia("(pointer:coarse)").matches,
     locale: {"CooperativeGesturesHandler.MobileHelpText": T.twoFingers, "CooperativeGesturesHandler.WindowsHelpText": T.ctrlZoom, "CooperativeGesturesHandler.MacHelpText": T.ctrlZoom}});
   map.touchZoomRotate.disableRotation();
-  const own = trip;
+  return map;
+}
+function openMap() {
+  view.map?.remove(); const box = $("#map");
+  if (!trip.track.length) { box.innerHTML = `<div class="empty">${T.noPosition}</div>`; return; }
+  const map = view.map = newMap(box, trip.track.reduce((b, p) => b.extend([p[2], p[1]]), new maplibregl.LngLatBounds())), own = trip;
   map.on("load", () => {
     map.addSource("way", {type: "geojson", data: pieces()});
     const below = map.getStyle().layers.find(l => l.type === "symbol")?.id, line = {type: "line", source: "way", layout: {"line-cap": "round", "line-join": "round"}};
@@ -346,6 +365,41 @@ function openMap() {
   });
   const dot = document.createElement("div"); dot.className = "here";
   view.here = new maplibregl.Marker({element: dot}).setLngLat(position(player.time)).addTo(map);
+}
+
+/* ---- Map with all drives of the statistics. It outlives the page around it, which is drawn again when something changes ---- */
+const all = {box: null, map: null, ways: {}, version: "", shown: "", range: "", loading: false};
+function closeAll() { all.map?.remove(); Object.assign(all, {box: null, map: null, shown: "", range: ""}); }
+function showAll(rows, range) {
+  const place = $("#allways"); if (!place) return closeAll();
+  all.box ??= Object.assign(document.createElement("div"), {className: "allmap"}); place.append(all.box);
+  const version = trips.map(d => d.version).join();
+  if (version !== all.version && !all.loading) {
+    all.loading = true;
+    api("/api/ways").then(r => { all.ways = r.ways; all.version = version; }).catch(() => { all.version = version; }).finally(() => { all.loading = false; if (page() === "stats") renderPage(); });
+  }
+  if (!all.version) return;
+  const found = rows.filter(d => all.ways[d.name]), shown = range + found.map(d => d.name + d.version).join(); if (shown === all.shown) return;
+  all.shown = shown;
+  if (!found.length) { all.map?.remove(); all.map = null; all.box.innerHTML = `<div class="empty">${T.noPosition}</div>`; return; }
+  const data = {type: "FeatureCollection", features: found.toReversed().map(d => ({type: "Feature", properties: {name: d.name}, geometry: {type: "MultiLineString", coordinates: all.ways[d.name]}}))};
+  const bounds = new maplibregl.LngLatBounds(); for (const d of found) for (const line of all.ways[d.name]) for (const p of line) bounds.extend(p);
+  all.data = data;
+  if (all.map) { all.map.getSource("ways")?.setData(data); if (range !== all.range) all.map.fitBounds(bounds, {padding: 40, maxZoom: 14, duration: 400}); all.range = range; return; }
+  all.range = range; all.box.innerHTML = "";
+  try {
+    const map = all.map = newMap(all.box, bounds);
+    map.on("load", () => {
+      map.addSource("ways", {type: "geojson", data: all.data});
+      const below = map.getStyle().layers.find(l => l.type === "symbol")?.id;
+      map.addLayer({id: "ways", type: "line", source: "ways", layout: {"line-cap": "round", "line-join": "round"}, paint: {"line-color": "#5b9bd5", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 14, 5], "line-opacity": .55}}, below);
+      document.body.dataset.allmap = "ready";
+    });
+    // the newest drive near the finger is drawn last and comes first
+    const near = e => map.getLayer("ways") && map.queryRenderedFeatures([[e.point.x - 8, e.point.y - 8], [e.point.x + 8, e.point.y + 8]], {layers: ["ways"]})[0];
+    map.on("click", e => { const d = near(e); if (d) location.hash = `#/drive/${d.properties.name}`; });
+    map.on("mousemove", e => { map.getCanvas().style.cursor = near(e) ? "pointer" : ""; });
+  } catch (e) { console.error(e); all.map = null; all.box.innerHTML = `<div class="empty">${T.noMap}</div>`; }
 }
 
 /* ---- Controls ---- */
@@ -376,9 +430,9 @@ $("#detail").addEventListener("click", attempt(async e => {
     case "clip": view.clip = view.clip ? null : {from: Math.max(0, player.time - 30), to: Math.min(trip.length, player.time + 30), cam: player.camera}; return renderClip();
     case "keep": {
       const here = player.minute, on = !here.kept; // set: two before, one after. Remove: the whole connected part
-      let chosen = trip.minutes.filter(m => m.n >= here.n - 2 && m.n <= here.n + 1);
+      let chosen = trip.minutes.slice(Math.max(player.index - 2, 0), player.index + 2);
       if (!on) { const i = trip.minutes.indexOf(here); let a = i, z = i; while (trip.minutes[a - 1]?.kept) a--; while (trip.minutes[z + 1]?.kept) z++; chosen = trip.minutes.slice(a, z + 1); }
-      await api("/api/keep", {minutes: chosen.map(m => `${trip.name}/${m.n}`), on});
+      await api("/api/keep", {minutes: chosen.map(m => m.key), on});
       chosen.forEach(m => m.kept = on); view.key = ""; drawLines(); renderFiles(); sync();
       toast(on ? T.keptToast(chosen.length) : T.unkeptToast); await refresh();
     }
@@ -492,13 +546,14 @@ function renderNav() {
 }
 function renderPage() {
   const now = page();
-  if (now === "home") renderHome($("#home"), trips, status, welcome()); else if (now === "stats") renderStats($("#stats"), trips); else if (now === "settings") renderMore();
+  if (now === "home") renderHome($("#home"), trips, status, welcome()); else if (now === "stats") showAll(...renderStats($("#stats"), trips)); else if (now === "settings") renderMore();
   showSync();
 }
 const route = attempt(async () => {
   const name = location.hash.match(/^#\/drive\/([\w-]+)$/)?.[1], now = page();
   document.body.dataset.page = now; document.body.classList.toggle("trip-open", !!name); renderNav();
   for (const [id, p] of [["#home", "home"], ["#stats", "stats"], ["#more", "settings"], ["#log", "changelog"]]) $(id).hidden = p !== now;
+  if (now !== "stats") closeAll();
   if (now !== "drives") { player?.pause(); renderPage(); if (now === "changelog") renderLog(); return scrollTo(0, 0); }
   if (name && trip?.name !== name) { trip = null; player?.stop(); const d = await api(`/api/drive?name=${name}`); trip = d; renderList(); renderTrip(); scrollTo(0, 0); $("#detail").scrollTop = 0; }
   else if (!name) { player?.stop(); player = null; view.map?.remove(); view = {}; trip = null; $("#detail").innerHTML = `<div class="empty"><h2>${T.chooseTrip}</h2><p>${T.chooseTripText}</p></div>`; renderList(); }

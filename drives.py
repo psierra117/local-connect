@@ -21,6 +21,11 @@ MAX_CLIP_S = 900
 REPEATS = {"curve": 10., "junction": 10., "offer": 5., "limit": 5., "warning": 5., "critical": 5.}
 
 
+def key(folder: Path) -> str:
+  """What a minute is called in addresses and among the kept ones"""
+  return f"{folder.parent.name}/{folder.name}"
+
+
 class Analyst:
   """Hands new logs to the analysis process and reads its results"""
   def __init__(self, results: Path):
@@ -137,6 +142,11 @@ def camera_limits(signs: list[dict], speed: list, roads: list, track: list) -> l
 
 
 PAUSE = 2.  # s
+SEAM_S = 3.  # the device starts a new recording when video stops or starts, for example at a protected area
+STOP_S = 1.5 * 3600  # a shorter interruption belongs to the drive
+DROVE_M = 100.
+SAME_CLOCK_S = 2.
+WAITS_S = 6.  # video starts a few seconds after the position is known
 SPEED_STEP, SPEED_STEPS, STANDING = 10, 20, 1.  # km/h
 
 
@@ -191,12 +201,80 @@ def combine(parts: list[tuple[int, float, float, dict]]) -> dict:
   ends = [s[0] for s in states[1:]] + [offset]
   times = {s: round(sum(e - b for (b, x), e in zip(states, ends, strict=True) if x == s), 1) for s in (OFF, ON, OVERRIDE)}
   stops = sum(a[1] != OFF and b[1] == OFF for a, b in itertools.pairwise(states))
+  mark_paused(minutes, [a for *_, a in parts])
   camera = camera_limits([e for e in events if e["kind"] == "sign"], speed, roads, track) if any(a.get("camera") for *_, a in parts) else None
-  return {"timed": timed, "map": limits, "camera": camera, "start": start, "end": minutes[-1]["start"] + minutes[-1]["length"], "length": round(offset, 1), "dist": round(dist), "minutes": minutes,
+  return {"timed": timed, "breaks": [], "map": limits, "camera": camera, "start": start, "end": minutes[-1]["start"] + minutes[-1]["length"], "length": round(offset, 1), "dist": round(dist), "minutes": minutes,
           "speed": speed, "states": states, "track": track, "events": events,
           "engaged_s": times[ON], "override_s": times[OVERRIDE], "off_s": times[OFF],
           "overrides": {k: [n, round(s, 1)] for k, (n, s) in overrides.items()}, "disengages": stops,
           "alerts": sum(e["kind"] in ("warning", "critical") for e in events)}
+
+
+def mark_paused(minutes: list[dict], parts: list[dict]) -> None:
+  """Why there is no video. The log only says that it was off: if the position had been known for a while, it was because of the place"""
+  for paused, group in itertools.groupby(zip(minutes, parts, strict=True), key=lambda m: bool(m[1].get("paused"))):
+    found = list(group)
+    fix = next((a["fix"] for _, a in found if a.get("fix") is not None), None)
+    end = found[-1][1].get("mono", 0.) + found[-1][1].get("length", 0.)
+    for m, _ in found:
+      m["paused"] = "" if not paused else "position" if fix is None or end - fix < WAITS_S else "area"
+
+
+def join(drives: list[dict]) -> dict:
+  """One drive with interruptions. They don't take up time in it, "breaks" says where they are and how long they took"""
+  out = drives[0] | {"breaks": []}
+  for d in drives[1:]:
+    t = out["length"]
+    rows = {k: out[k] + [[round(r[0] + t, 2), *r[1:]] for r in d[k]] for k in ("speed", "states", "track", "map")}
+    camera = None
+    if out["camera"] is not None or d["camera"] is not None:
+      camera = (out["camera"] or [[0., 0]]) + [[round(r[0] + t, 2), r[1]] for r in d["camera"] or [[0., 0]]]
+    out |= rows | {"camera": camera, "end": d["end"], "timed": out["timed"] or d["timed"],
+                   "minutes": out["minutes"] + [m | {"t": round(m["t"] + t, 2)} for m in d["minutes"]],
+                   "events": out["events"] + [e | {"t": round(e["t"] + t, 2)} for e in d["events"]],
+                   "overrides": {k: [a + b for a, b in zip(v, d["overrides"][k], strict=True)] for k, v in out["overrides"].items()},
+                   "breaks": out["breaks"] + [[t, round(d["start"] - out["end"])]]}
+    for k in ("length", "dist", "engaged_s", "override_s", "off_s", "disengages", "alerts"):
+      out[k] = round(out[k] + d[k], 1)
+  return out
+
+
+def simplified(line: list, tolerance: float = 8.) -> list:
+  """Without the points that hardly change the line, in metres (Douglas-Peucker)"""
+  if len(line) < 3:
+    return line
+  scale = math.cos(math.radians(line[0][1])) * 111_320
+  flat = [(p[0] * scale, p[1] * 111_320) for p in line]
+  keep, stack = {0, len(line) - 1}, [(0, len(line) - 1)]
+  while stack:
+    a, b = stack.pop()
+    (ax, ay), (bx, by) = flat[a], flat[b]
+    dx, dy = bx - ax, by - ay
+    square, far, at = dx * dx + dy * dy, tolerance, 0
+    for i in range(a + 1, b):
+      x, y = flat[i][0] - ax, flat[i][1] - ay
+      f = min(max((x * dx + y * dy) / square, 0.), 1.) if square else 0.
+      off = math.hypot(x - f * dx, y - f * dy)
+      if off > far:
+        far, at = off, i
+    if at:
+      keep.add(at)
+      stack += [(a, at), (at, b)]
+  return [line[i] for i in sorted(keep)]
+
+
+def lines(drive: dict) -> list:
+  """The way as [longitude, latitude], in pieces where the position is missing for a while"""
+  out: list[list] = []
+  cuts, before = {t for t, _ in drive["breaks"]}, None
+  for t, lat, lon in drive["track"]:
+    if abs(lat) < .01:
+      continue
+    if before is None or t - before > 8. or any(before < c <= t for c in cuts):
+      out.append([])
+    out[-1].append([round(lon, 5), round(lat, 5)])
+    before = t
+  return [simplified(line) for line in out if len(line) > 1]
 
 
 def totals(drive: dict) -> dict:
@@ -250,14 +328,66 @@ def in_order(drives: list[dict]) -> dict[str, float]:
       before = next((n["start"] for n in numbered[i + 1:] if n["timed"]), math.inf)
       if after is not None and not after <= start <= before and after <= before:
         start = out[d["name"]] = after + 1.
-    after = start + d["length"]
+    after = start + d.get("end", d["start"] + d["length"]) - d["start"]
+  return out
+
+
+class Recording:
+  """What is needed of one recording of the device to see what belongs together"""
+  def __init__(self, parts: list[dict]):
+    known = [a for a in parts if a.get("length") and "mono" in a]
+    self.begin = known[0]["mono"] if known else None
+    self.end = known[-1]["mono"] + known[-1]["length"] if known else None
+    self.dist = sum(a.get("dist", 0.) for a in known)
+    self.gps = next((a["start"] - a["mono"] for a in known if a.get("gps")), None)
+    self.clock = next((a["clock"] for a in known if a.get("clock") is not None), None)
+
+
+def belonging(recordings: dict[str, Recording]) -> list[list[list[str]]]:
+  """The names of the recordings of each drive, one list for each part between two interruptions.
+  Only what the logs prove is put together: the time since the device was switched on, or GPS time"""
+  chains: list[list[str]] = []
+  for name in sorted(recordings):
+    r, before = recordings[name], recordings[chains[-1][-1]] if chains else None
+    numbered = before is not None and NUMBERED.match(name) and NUMBERED.match(chains[-1][-1]) and int(name[:8], 16) == int(chains[-1][-1][:8], 16) + 1
+    if numbered and before is not None and None not in (r.begin, before.end) and -.5 <= r.begin - before.end <= SEAM_S:
+      chains[-1].append(name)
+    else:
+      chains.append([name])
+
+  def first(chain: list[str], what: str):
+    return next((v for n in chain if (v := getattr(recordings[n], what)) is not None), None)
+
+  def interruption(a: list[str], b: list[str]) -> float | None:
+    end, begin = recordings[a[-1]].end, recordings[b[0]].begin
+    if end is None or begin is None:
+      return None
+    gps, clocks = (first(a, "gps"), first(b, "gps")), (first(a[::-1], "clock"), first(b, "clock"))
+    if None not in gps:
+      return begin + gps[1] - end - gps[0]
+    same = None not in clocks and abs(clocks[0] - clocks[1]) < SAME_CLOCK_S  # not switched off in between
+    return begin - end if same else None
+
+  out: list[list[list[str]]] = []
+  drove = None  # the last one that wasn't only standing around
+  for chain in chains:
+    if sum(recordings[n].dist for n in chain) < DROVE_M:
+      out.append([chain])
+      continue
+    gap = interruption(drove[-1], chain) if drove else None
+    if drove is not None and gap is not None and 0 <= gap <= STOP_S:
+      drove.append(chain)
+    else:
+      drove = [chain]
+      out.append(drove)
   return out
 
 
 class Drives:
   def __init__(self, store, analyst: Analyst, place):
     self._store, self._analyst, self._place = store, analyst, place
-    self._summaries: dict[str, tuple[tuple, dict]] = {}
+    self._recordings: dict[str, tuple[tuple, Recording]] = {}
+    self._summaries: dict[tuple, tuple[dict, list]] = {}
 
   def _parts(self) -> dict[str, list[tuple[int, Path, int, float]]]:
     with self._store.room:
@@ -270,50 +400,69 @@ class Drives:
   def _stamp(self, parts: list) -> tuple:
     return tuple((n, size, self._analyst.stamp(f)) for n, f, size, _ in parts)
 
-  def _combined(self, parts: list) -> dict:
-    drive = combine([(n, size, when, self._analyst.get(f)) for n, f, size, when in parts])
+  def _groups(self) -> list[tuple[tuple, list[list]]]:
+    """For each drive a stamp that changes with its files, and the minutes of each part of it"""
+    parts, recordings = self._parts(), {}
+    for name, found in parts.items():
+      stamp, known = self._stamp(found), self._recordings.get(name)
+      recordings[name] = known if known and known[0] == stamp else (stamp, Recording([self._analyst.get(f) for _, f, _, _ in found]))
+    self._recordings = recordings
+    return [(tuple(tuple((n, recordings[n][0]) for n in chain) for chain in group), [[p for n in chain for p in parts[n]] for chain in group])
+            for group in belonging({n: r for n, (_, r) in recordings.items()})]
+
+  def _combined(self, chains: list[list]) -> dict:
+    drive = join([combine([(n, size, when, self._analyst.get(f)) for n, f, size, when in parts]) for parts in chains])
     track = [p for p in drive["track"] if abs(p[1]) > .01]
     drive["from"], drive["to"] = (self._place(p[1], p[2]) if track else "" for p in ((track[0], track[-1]) if track else (None, None)))
     return drive
 
-  def summaries(self) -> list[dict]:
-    out, stamps, kept, all_parts = [], {}, self._store.kept, self._parts()
-    for name, parts in all_parts.items():
-      stamp = stamps[name] = self._stamp(parts)
-      if name not in self._summaries or self._summaries[name][0] != stamp:
-        drive = self._combined(parts)
+  def _all(self) -> list[tuple[dict, list, list]]:
+    """Of each drive what the lists show, its way and its minutes, the newest first"""
+    out, kept, groups = [], self._store.kept, self._groups()
+    for stamp, chains in groups:
+      parts = [p for chain in chains for p in chain]
+      if stamp not in self._summaries:
+        drive = self._combined(chains)
         short = {k: drive[k] for k in ("start", "end", "timed", "length", "dist", "engaged_s", "override_s", "alerts", "from", "to")}
         ready = all(m["ready"] or m["failed"] or not any((p[1] / f).exists() for f in LOG_FILES) for m, p in zip(drive["minutes"], parts, strict=True))
-        short |= {"name": name, "states": coarse(drive["states"], drive["length"]), "minutes": len(parts), "size": sum(p[2] for p in parts),
+        short |= {"name": stamp[0][0][0], "states": coarse(drive["states"], drive["length"]), "minutes": len(parts), "size": sum(p[2] for p in parts),
                   "ready": ready, "totals": totals(drive)}
-        films = [p[0] for p in parts if (p[1] / CAMERAS["q"]).exists()]
+        films = [key(p[1]) for p in parts if (p[1] / CAMERAS["q"]).exists()]
         short["cover"] = films[len(films) // 2] if films else None  # the picture on the overview
-        self._summaries[name] = stamp, short
-      out.append(self._summaries[name][1] | {"kept": sum(f"{name}/{p[0]}" in kept for p in parts)})
-    better = in_order(out)
-    for d in out:
+        self._summaries[stamp] = short, lines(drive)
+      short, way = self._summaries[stamp]
+      out.append((short | {"kept": sum(key(p[1]) in kept for p in parts)}, way, chains))
+    better = in_order([d for d, _, _ in out])
+    for (d, _, _), (stamp, _) in zip(out, groups, strict=True):
       start = better.get(d["name"], d["start"])
-      d |= {"start": start, "end": d["end"] + start - d["start"], "version": str(hash((stamps[d["name"]], start)))}
-    self._summaries = {n: s for n, s in self._summaries.items() if n in all_parts}
-    return sorted(out, key=lambda d: d["start"], reverse=True)
+      d |= {"start": start, "end": d["end"] + start - d["start"], "version": str(hash((stamp, start)))}
+    current = {stamp for stamp, _ in groups}
+    self._summaries = {s: v for s, v in self._summaries.items() if s in current}
+    return sorted(out, key=lambda d: d[0]["start"], reverse=True)
+
+  def summaries(self) -> list[dict]:
+    return [d for d, _, _ in self._all()]
+
+  def ways(self) -> dict[str, list]:
+    return {d["name"]: way for d, way, _ in self._all() if way}
 
   def drive(self, name: str) -> dict | None:
-    parts = self._parts().get(name)
-    if not parts:
+    """name: of any of its recordings"""
+    found = next((d for d in self._all() if any(p[1].parent.name == name for chain in d[2] for p in chain)), None)
+    if found is None:
       return None
-    drive = self._combined(parts)
-    found = next((d for d in self.summaries() if d["name"] == name), None)
-    if found is None:  # deleted meanwhile
-      return None
-    later = found["start"] - drive["start"]
+    short, _, chains = found
+    drive = self._combined(chains)
+    later = short["start"] - drive["start"]
     drive |= {"start": drive["start"] + later, "end": drive["end"] + later}
-    for m, (number, folder, _, _) in zip(drive["minutes"], parts, strict=True):
+    for m, (_, folder, _, _) in zip(drive["minutes"], [p for chain in chains for p in chain], strict=True):
       files = {f.name: f.stat().st_size for f in os.scandir(folder) if f.is_file(follow_symlinks=False) and not f.name.endswith(".part")}
       m["start"] += later
-      m["kept"] = f"{name}/{number}" in self._store.kept
+      m["key"] = key(folder)
+      m["kept"] = m["key"] in self._store.kept
       m["cameras"] = [c for c, file in CAMERAS.items() if file in files]
       m["files"] = sorted(files.items())
-    return drive | {"name": name, "version": found["version"]}
+    return drive | {"name": short["name"], "version": short["version"]}
 
 
 class Videos:

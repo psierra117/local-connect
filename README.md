@@ -24,7 +24,8 @@ The pictures show made-up drives between made-up places. `tools/demo.py` shows t
 
 * **Overview:** last drive, last 7 days, bookmarks and storage.
 * **Drives:** video, timeline, speed with set speed and limit, map, events, clips and every single file.
-* **Statistics:** distance, engaged share, overrides, speeds, events, routes and records.
+  Recordings with less than an hour and a half between them are one drive. Parts without video are hatched.
+* **Statistics:** distance, engaged share, overrides, speeds, events, routes, records and a map of all drives.
 * **Storage:** nothing is deleted unless you set a limit. Then the videos and large logs of the oldest minutes go first and the parts around bookmarks stay. The small logs stay as long as possible, so old drives keep their statistics and map.
 * **Transfer:** shows how far the device is with sending.
 * **Changelog:** under Settings. The server loads it from GitHub when you open it. Apart from updates, that is the only thing it gets from the internet, and it works without.

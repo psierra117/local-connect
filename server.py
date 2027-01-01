@@ -714,6 +714,8 @@ class Handler(BaseHTTPRequestHandler):
       self._json(200, self.server.changelog.read())
     elif url.path == "/api/drives":
       self._json(200, {"drives": self.server.drives.summaries()})
+    elif url.path == "/api/ways":
+      self._json(200, {"ways": self.server.drives.ways()})
     elif url.path == "/api/drive":
       drive = self.server.drives.drive(query.get("name", ""))
       if drive is None:
@@ -764,13 +766,14 @@ class Handler(BaseHTTPRequestHandler):
       raise Refuse(404)
     if camera not in drives.CAMERAS or not 0 <= begin < end <= begin + drives.MAX_CLIP_S:
       raise Refuse(400)
-    used = [m for m in drive["minutes"] if m["t"] < end and m["t"] + m["length"] > begin]
-    pieces = [(self._minute(drive["name"], str(m["n"])), m["length"]) for m in used]
-    clip = self.server.videos.clip(pieces, camera, begin - used[0]["t"], end - begin) if used else None
+    used = [m for m in drive["minutes"] if m["t"] < end and m["t"] + m["length"] > begin and not m["paused"]]
+    pieces = [(self._minute(*m["key"].split("/")), m["length"]) for m in used]
+    length = sum(min(end, m["t"] + m["length"]) - max(begin, m["t"]) for m in used)  # without the parts where no video was recorded
+    clip = self.server.videos.clip(pieces, camera, max(begin - used[0]["t"], 0.), length) if used else None
     if clip is None:
       raise Refuse(404)
     try:
-      when = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(used[0]["start"] + begin - used[0]["t"]))
+      when = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(used[0]["start"] + max(begin - used[0]["t"], 0.)))
       self._send_file(clip, "video/mp4", f"{when}.mp4")
     finally:
       clip.unlink(missing_ok=True)

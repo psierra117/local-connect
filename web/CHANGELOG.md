@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027.1.8
+
+* **One drive instead of pieces:** recordings are put together if less than an hour and a half lies between them, for example after a stop or when video was paused.
+* **No video:** the timeline shows where the device didn't record any, and the player says why: a protected area, or the position wasn't known yet.
+* **Map of all drives** in the statistics, for the chosen period. Tap a route to open the latest drive there.
+* A clip across such a part leaves it out. All drives are analysed again after the update, which takes a while.
+
 ## 2027.1.7
 
 * **Overrides** are divided into steering, accelerator and brake, in the statistics and for each drive. Braking that ends the cruise control wasn't counted before. All drives are analysed again after the update, which takes a while.

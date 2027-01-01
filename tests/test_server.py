@@ -216,6 +216,49 @@ def test_interrupted_analysis_is_tried_once_more(tmp_path):
   for state, expected in (({"tries": 1}, 1), ({"tries": 2}, 0), ({"tries": 2, "v": 0}, 1)):
     analysis.store(analysis.target(a.results, f), {"v": analysis.VERSION, "failed": True} | state); called.clear(); a.catch_up([f]); assert len(called) == expected, state
 
+def recorded(mono, length=60., dist=1000., wall=None, clock=0., **more):
+  """One analysed minute. wall: what GPS time minus the device's own is"""
+  return {"length": length, "mono": mono, "dist": dist, "gps": wall is not None, "start": mono + (clock if wall is None else wall), "clock": clock, **more}
+
+def test_what_belongs_to_a_drive():
+  import drives
+  def groups(*rows): return [[len(chain) for chain in g] for g in drives.belonging({f"{i:08x}--{i}": drives.Recording([a]) for i, a in enumerate(rows)})]
+  assert groups(recorded(100), recorded(161)) == [[2]] and groups(recorded(100), recorded(165), recorded(5000, clock=0.)) == [[1, 1, 1]]
+  assert groups(recorded(100), recorded(100 + 60 + 5401)) == [[1], [1]] and groups(recorded(100), recorded(100 + 60 + 5399)) == [[1, 1]]
+  assert groups(recorded(900), recorded(50)) == [[1], [1]] and groups(recorded(100), recorded(900, clock=9e6)) == [[1], [1]]               # switched off: nobody knows for how long
+  assert groups(recorded(9000, wall=1e6), recorded(50, wall=1e6 + 9950)) == [[1, 1]] and groups(recorded(9000, wall=1e6), recorded(50, wall=1e6 + 19000)) == [[1], [1]]
+  assert groups(recorded(100), recorded(500, dist=5.), recorded(900)) == [[1, 1], [1]] and groups(recorded(100), {}, recorded(165)) == [[1, 1], [1]]  # standing around, and not analysed yet
+  assert groups(recorded(100, dist=2., length=5.), recorded(106), recorded(167, dist=3.), recorded(228)) == [[4]]                         # pieces without video
+  a, b = f"{1:08x}--a", f"{3:08x}--b"; assert len(drives.belonging({a: drives.Recording([recorded(100)]), b: drives.Recording([recorded(161)])})) == 1
+
+def test_joined_drives():
+  import drives
+  rows = {"speed": [[0., 50., 0, 50], [1., 50., 0, 50]], "states": [[0., 1]], "track": [[0., 50., 10.], [7., 50.01, 10.]], "map": [[0., 50]], "hands": {"gas": [[1., 2.]]}}
+  one = drives.combine([(0, 1, 0., recorded(100, wall=1.8e9, events=[{"t": 3., "kind": "bookmark"}], **rows))]); two = drives.combine([(0, 1, 0., recorded(1360, wall=1.8e9, events=[{"t": 3., "kind": "bookmark"}], camera=True, **rows))])
+  d = drives.join([one, two]); assert d["breaks"] == [[60., 1200]] and d["length"] == 120 and d["end"] - d["start"] == 1320 and d["dist"] == 2000 and d["engaged_s"] == 120
+  assert [e["t"] for e in d["events"]] == [3., 63.] and d["overrides"]["gas"] == [2, 2.] and d["camera"] == [[0., 0], [60., 0]] and [m["t"] for m in d["minutes"]] == [0., 60.]
+  assert len(drives.lines(d)) == 2 and drives.join([one]) == one and sum(drives.totals(d)["meters"]) == 2000
+  straight = [[10. + i / 1e4, 50.] for i in range(50)]; assert drives.simplified(straight) == [straight[0], straight[-1]] and len(drives.simplified([*straight, [10.005, 50.01]])) == 3
+
+def test_why_there_is_no_video():
+  import drives
+  def why(*rows): return [m["paused"] for m in drives.combine([(i, 1, 0., a) for i, a in enumerate(rows)])["minutes"]]
+  assert why(recorded(100, 5., paused=True, fix=None), recorded(106), recorded(167, 16., paused=True, fix=167.), recorded(184, paused=False)) == ["position", "", "area", ""]
+  assert why(recorded(100, 9., paused=True, fix=106.)) == ["position"] and why(recorded(100, paused=True, fix=100.), recorded(160, 3., paused=True, fix=160.)) == ["area"] * 2 and why({}) == [""]
+
+def test_drive_of_several_recordings(tmp_path):
+  import analysis, drives
+  class Store: pass
+  s = Store(); s.room, s.kept, s.minutes = threading.Lock(), {"00000003--c/0"}, {}; an = drives.Analyst(tmp_path/"r")
+  for name, a in {"00000001--a": recorded(100), "00000002--b": recorded(161, 20., paused=True, fix=161., track=[[0., 50., 10.], [7., 50.1, 10.]]), "00000003--c": recorded(182)}.items():
+    f = tmp_path/"d"/name/"0"; f.mkdir(parents=True); (f/"qlog.zst").write_bytes(b"x"); s.minutes[f] = (1, 1e9); analysis.store(analysis.target(an.results, f), {"v": analysis.VERSION} | a)
+    if not a.get("paused"): (f/"qcamera.ts").write_bytes(b"x")
+  d = drives.Drives(s, an, lambda *_: "X"); (row,) = d.summaries(); assert row["name"] == "00000001--a" and row["minutes"] == 3 and row["kept"] == 1 and row["dist"] == 3000 and row["cover"] == "00000003--c/0"
+  for name in ("00000001--a", "00000003--c"):                                                                                    # any of them opens it
+    x = d.drive(name); assert x["name"] == "00000001--a" and [m["key"] for m in x["minutes"]] == ["00000001--a/0", "00000002--b/0", "00000003--c/0"] and [m["kept"] for m in x["minutes"]] == [False, False, True]
+  assert d.drive("00000009--x") is None and len(d.ways()["00000001--a"][0]) == 2
+  del s.minutes[next(iter(s.minutes))]; assert d.summaries()[0]["name"] == "00000002--b" and d.drive("00000003--c")["version"] == d.summaries()[0]["version"]
+
 def test_overrides_are_counted():
   import analysis, drives
   def minute(*rows):
