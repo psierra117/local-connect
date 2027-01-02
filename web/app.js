@@ -2,6 +2,7 @@ import * as maplibregl from "./lib/maplibre-gl.mjs";
 import {T, LANG} from "./text.js";
 import {$, esc, icon, COLOR, GROUPS, groupOf, eventText, clock, setClock, day, span, mins, num, km, bytes, share, where, band} from "./base.js";
 import {renderHome, renderStats, setRange} from "./pages.js";
+import {openLink, closeLink} from "./link.js";
 
 let status = {}, trips = [], trip = null, filter = {range: "week", star: false, still: false, from: "", to: ""};
 
@@ -541,10 +542,10 @@ async function refresh(all = true) {
   if (news) { const d = (await api("/api/drives")).drives, same = JSON.stringify(d) === JSON.stringify(trips); trips = d; if (!same) renderList(); }
   renderNav(); await renew();
 }
-const PAGES = {home: "#/", drives: "#/drives", stats: "#/stats", settings: "#/settings"}, EXTRA = {changelog: "#/changelog"};
-const page = () => location.hash.startsWith("#/drive/") ? "drives" : Object.entries({...PAGES, ...EXTRA}).find(p => p[1] === location.hash)?.[0] || "home";
+const PAGES = {home: "#/", drives: "#/drives", stats: "#/stats", link: "#/link", settings: "#/settings"}, EXTRA = {changelog: "#/changelog"};
+const page = () => location.hash.startsWith("#/drive/") ? "drives" : location.hash.startsWith("#/link") ? "link" : Object.entries({...PAGES, ...EXTRA}).find(p => p[1] === location.hash)?.[0] || "home";
 function renderNav() {
-  const now = page(), names = {home: T.home, drives: T.trips, stats: T.stats, settings: T.settings}, icons = {home: "home", drives: "trips", stats: "stats", settings: "settings"};
+  const now = page(), names = {home: T.home, drives: T.trips, stats: T.stats, link: T.link.title, settings: T.settings}, icons = {home: "home", drives: "trips", stats: "stats", link: "link", settings: "settings"};
   $("#nav").innerHTML = Object.keys(PAGES).map(p => `<a href="${PAGES[p]}" ${p === (now === "changelog" ? "settings" : now) ? 'aria-current="page"' : ""}>${icon(icons[p])}<span>${names[p]}</span>${p === "settings" && status.pending?.length ? '<i class="new"></i>' : ""}</a>`).join("");
 }
 function renderPage() {
@@ -555,9 +556,10 @@ function renderPage() {
 const route = attempt(async () => {
   const name = location.hash.match(/^#\/drive\/([\w-]+)$/)?.[1], now = page();
   document.body.dataset.page = now; document.body.classList.toggle("trip-open", !!name); renderNav();
-  for (const [id, p] of [["#home", "home"], ["#stats", "stats"], ["#more", "settings"], ["#log", "changelog"]]) $(id).hidden = p !== now;
+  for (const [id, p] of [["#home", "home"], ["#stats", "stats"], ["#link", "link"], ["#more", "settings"], ["#log", "changelog"]]) $(id).hidden = p !== now;
   if (now !== "stats") closeAll();
-  if (now !== "drives") { player?.pause(); renderPage(); if (now === "changelog") renderLog(); return scrollTo(0, 0); }
+  if (now !== "link") closeLink();
+  if (now !== "drives") { player?.pause(); renderPage(); if (now === "changelog") renderLog(); if (now === "link") await openLink($("#link"), location.hash.split("/")[2] || "status", {api, ask, toast, attempt, token: () => status.token}); return scrollTo(0, 0); }
   if (name && trip?.name !== name) { trip = null; player?.stop(); const d = await api(`/api/drive?name=${name}`); trip = d; renderList(); renderTrip(); scrollTo(0, 0); $("#detail").scrollTop = 0; }
   else if (!name) { player?.stop(); player = null; view.map?.remove(); view = {}; trip = null; $("#detail").innerHTML = `<div class="empty"><h2>${T.chooseTrip}</h2><p>${T.chooseTripText}</p></div>`; renderList(); }
 });

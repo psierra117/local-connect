@@ -27,6 +27,7 @@ The pictures show made-up drives between made-up places. `tools/demo.py` shows t
   Recordings with less than an hour and a half between them are one drive. Parts without video are hatched.
 * **Statistics:** distance, engaged share, overrides, speeds, events, routes, records and a map of all drives.
 * **Storage:** nothing is deleted unless you set a limit. Then the videos and large logs of the oldest minutes go first and the parts around bookmarks stay. The small logs stay as long as possible, so old drives keep their statistics and map.
+* **Local Link:** shows the device's status, changes its settings, backs them up and loads its maps again, see [below](#local-link).
 * **Transfer:** shows how far the device is with sending.
 * **Changelog:** under Settings. The server loads it from GitHub when you open it. Apart from updates, that is the only thing it gets from the internet, and it works without.
 * The page is in English or German, like your browser. Speeds are in km/h.
@@ -70,12 +71,26 @@ One server takes one device. If you pair a second one, its drives end up in the 
 The device needs a branch of the fork with **local connect**: `sunny-mqb` or `TSR-MQB`, see [its README](https://github.com/psierra117/openpilot).
 
 1. On the page, press **Pair comma** under Settings. The device can find the server for the next 10 minutes.
-2. On the comma four, open the network settings, set **connect service** to **local connect**, tap **local connect** and then **find my server**. Or turn on **Pair New Server** under Device in the sunnylink app.
+2. On the comma four, open the network settings, set **connect service** to **local connect**, tap **local connect** and then **find my server**. Or turn on **Pair New Server** under additional settings, Device, or in the sunnylink app.
 3. Both show a code. If it's the same, confirm it on the page.
 
 The device sends when the car is off and it's in your home Wi-Fi.
 
 If the search finds nothing, for example because the server is in another network segment, enter its IPv4 address with **enter address**.
+
+## Local Link
+
+The page can also show the device and change something on it. This is off until you turn on **Local Link (Experimental)** on the device itself, under additional settings, Developer. It can't be turned on from outside.
+
+* **Status:** version, branch, free space, temperature and voltage.
+* **Settings:** the same ones with the same rules as on the device. Some ask before they change.
+* **Backups:** once a day if something has changed, and with a button. The last 30 stay. Before one is restored, the page shows what differs.
+* **Maps:** from when sunnypilot's map, the secure areas and the signs for junctions are, and loading them again. Only numbers are shown, no places.
+* **TSR:** only with the branch `TSR-MQB`. What is installed, how far compiling is, and new networks. The networks in use stay until the new ones are compiled and checked. The last 5 stay on the server.
+
+It only works while the car is off and the device is in your home Wi-Fi. The device asks the server, nothing listens on the device. Nothing is kept for later: if the device doesn't answer within some seconds, nothing happens.
+
+Everybody who can log in to this page can then change the settings of the device, so only give a user to people you trust with your car. SSH, ADB, pairing and the test modes can't be changed or backed up here.
 
 ## Update
 
@@ -93,7 +108,7 @@ The button can't change the container itself. If a version needs that, the page 
 
 * More users can be added under Settings. Everybody has the same rights.
 * Forgot the password? Delete `config/users.json` and restart the server. The page then asks for a new user.
-* `config/` contains users, certificate, pairing, limit and bookmarks. Keep it. Without it the device has to be paired again.
+* `config/` contains users, certificate, pairing, limit, bookmarks, and the backups and networks of Local Link. Keep it. Without it the device has to be paired again.
 * The server uses HTTPS and passwords, but it's made for the home network. Don't open its port to the internet, use a VPN.
 * Map and place names come from the file on your server, no request goes to a map service.
 * The large videos are HEVC. Not every browser can play them, the small one always works.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027.1.10
+
+* **Local Link:** shows the comma's status and changes its settings from this page. It needs the latest version of the fork and has to be turned on on the comma itself, under additional settings, Developer.
+* **Backups** of the settings, once a day if something has changed or with a button. Before one is restored, you see what differs.
+* **Maps:** from when the road map, the secure areas and the junctions are, whether there is a newer map, and loading them again.
+* **TSR:** with the branch TSR-MQB, what is installed, how far compiling is, and uploading new networks.
+
 ## 2027.1.9
 
 * **Time format:** 12 or 24 hours, under Settings. Each user has their own.

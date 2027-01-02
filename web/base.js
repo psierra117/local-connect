@@ -12,6 +12,7 @@ export const ICONS = {
   load: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', down: '<path d="m6 9 6 6 6-6"/>',
   back10: '<path d="M11 7 6 12l5 5M18 7l-5 5 5 5"/>', fwd10: '<path d="m13 7 5 5-5 5M6 7l5 5-5 5"/>',
   warning: '<path d="M12 4 3 19.5h18zM12 10v4M12 17v.01"/>', curve: '<path d="M7 20v-6a7 7 0 0 1 7-7h4M15 4l3 3-3 3"/>',
+  link: '<rect x="4" y="5" width="16" height="10" rx="2"/><path d="M9 19h6M12 15v4M8.5 10h.01M12 10h3.5"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
   junction: '<path d="M12 20v-9M5 11h14M8 8l-3 3 3 3M16 8l3 3-3 3"/>', coast: '<path d="M4 8h9a3 3 0 1 0-3-3M4 12h14a3 3 0 1 1-3 3M4 16h7"/>',
 };
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
 import analysis  # noqa: E402
+import demo_device  # noqa: E402
 import server  # noqa: E402
 
 PLACES = {"Oakfield": (.50, .50), "Milltown": (.62, .71), "Lakeside": (.20, .95), "Northgate": (.57, .47), "Harbour": (.85, .15)}
@@ -194,6 +195,7 @@ def main() -> None:
     s.devices.confirmed["demo"] = {"folder": "comma", "since": 0}
     s.store.keep([k for k in kept if s.store.folder(k)], True)
     threading.Thread(target=send, args=(s.store.transfer,), daemon=True).start()
+    demo_device.start(s.link)
     print(f"{number} made-up drives: https://127.0.0.1:8448  user demo, password demo-demo", flush=True)
     s.serve_forever()
 

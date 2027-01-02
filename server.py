@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import drives
+import link
 import places
 import update
 
@@ -543,6 +544,9 @@ class Handler(BaseHTTPRequestHandler):
       raise Refuse(401)
     return key
 
+  def _digest(self) -> str:
+    return hashlib.sha256(self._key().encode()).hexdigest()
+
   def _file(self, url) -> tuple[Path, int, str, int, int]:
     device = self._device()  # first: without pairing there are no other answers
     query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -567,9 +571,9 @@ class Handler(BaseHTTPRequestHandler):
     if self.user is None:
       raise Refuse(401)
 
-  def _body(self) -> dict:
+  def _body(self, most: int = 65536) -> dict:
     length = self._length()
-    if length > 65536:
+    if length > most:
       raise Refuse(400)
     try:
       data = json.loads(self.rfile.read(length))
@@ -662,6 +666,20 @@ class Handler(BaseHTTPRequestHandler):
         raise Refuse(400)
       self.server.store.transfer.says(*map(int, values))
       self._json(200, {"ok": True})
+    elif (method, url.path) == ("POST", "/v1/link"):
+      self._device()
+      try:
+        self._json(200, self.server.link.says(self._digest(), self._body(link.MAX_MESSAGE)))
+      except ValueError:
+        raise Refuse(400) from None
+    elif (method, url.path) == ("GET", "/v1/link/network"):
+      self._device()
+      query = parse_qs(url.query)
+      path = self.server.link.network_file(query.get("id", [""])[0], query.get("name", [""])[0])
+      if path is None:
+        raise Refuse(404)
+      self.server.link.here(self._digest())
+      self._send_file(path, "application/octet-stream")
     elif url.path == "/v1/file" and method in ("GET", "PUT"):
       path, size, digest, offset, mtime = self._file(url)
       with self.server.store.lock(path):
@@ -721,12 +739,21 @@ class Handler(BaseHTTPRequestHandler):
     query = {k: v[0] for k, v in parse_qs(url.query).items()}
     if method == "POST":
       self._change(url.path)
+    elif (method, url.path) == ("PUT", "/api/link/network"):
+      self._check_token()
+      try:
+        self.server.link.receive(query.get("upload", ""), query.get("name", ""), self._length(), self.rfile)
+      except link.Problem:
+        raise Refuse(400) from None
+      self._json(200, {"ok": True})
     elif method != "GET":
       raise Refuse(404)
     elif url.path == "/api/status":
       self._json(200, self._status())
     elif url.path == "/api/changelog":
       self._json(200, self.server.changelog.read())
+    elif url.path == "/api/link":
+      self._json(200, self.server.link.page(query.get("part", "")))
     elif url.path == "/api/drives":
       self._json(200, {"drives": self.server.drives.summaries()})
     elif url.path == "/api/ways":
@@ -802,13 +829,16 @@ class Handler(BaseHTTPRequestHandler):
     return {"used": used, "kept": sum(size for f, (size, _) in minutes.items() if store.key(f) in kept), "free": store.free(), "limit": limit,
             "min_free": store.min_free, "paired": bool(devices.confirmed), "map": self.server.map_file is not None, "token": self.server.token,
             "received": store.received or None, "sync": store.transfer.state(), "pairing_open": devices.open_for(),
-            "version": update.text(HERE), "user": self.user, "clock": self.server.users.clock(self.user or ""), "users": self.server.users.names(), "update": self.server.offer(),
+            "version": update.text(HERE), "user": self.user, "link": self.server.link.online(), "clock": self.server.users.clock(self.user or ""), "users": self.server.users.names(), "update": self.server.offer(),
             "pending": [{"id": k, "code": p["code"], "from": p["from"]} for k, p in list(devices.pending.items()) if now - p["at"] < PENDING_S]}
+
+  def _check_token(self) -> None:
+    if not hmac.compare_digest((self.headers.get("X-Token") or "").encode(), self.server.token.encode()):
+      raise Refuse(403)
 
   def _change(self, path: str) -> None:
     data = self._body()
-    if not hmac.compare_digest((self.headers.get("X-Token") or "").encode(), self.server.token.encode()):
-      raise Refuse(403)
+    self._check_token()
     store = self.server.store
     try:
       if path == "/api/users":
@@ -817,6 +847,12 @@ class Handler(BaseHTTPRequestHandler):
       if path == "/api/logout":
         self.server.users.log_out(self._session())
         self._json(200, {"ok": True}, Set_Cookie=self._cookie("", 0))
+        return
+      if path == "/api/link":
+        try:
+          self._json(200, {"ok": True, **self.server.link.do(data)})
+        except link.Problem as e:
+          self._json(200, {"ok": False, "error": str(e)})
         return
       if path == "/api/decide":
         self.server.devices.decide(str(data["id"]), data["allow"] is True)
@@ -878,6 +914,7 @@ class Server(ThreadingHTTPServer):
     self.store = Store(data, min_free, config / "settings.json")
     self.web = {str(f.relative_to(WEB)): f for f in WEB.rglob("*") if f.is_file() and f.suffix in TYPES}
     self.changelog = Changelog(WEB / "CHANGELOG.md")
+    self.link = link.Link(config)
     self.videos = drives.Videos(config / "cache")
     self.analyst = drives.Analyst(config / "analysis")
     shutil.rmtree(config / "auswertung", ignore_errors=True)  # what an older version analysed, done again
