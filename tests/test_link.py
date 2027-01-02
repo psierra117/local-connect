@@ -96,6 +96,29 @@ def test_backups(home, monkeypatch):
   s.link.state["backup"]["values"]["QuietMode"] = True; monkeypatch.setattr(L, "AUTO_S", 0); s.link._back_up_by_itself(); assert names()[0]["why"] == "auto"
   s.link._back_up_by_itself(); assert [b["why"] for b in names()].count("auto") == 1  # nothing changed
 
+def test_statistics(tmp_path, monkeypatch):
+  R = pytest.importorskip("openpilot.sunnypilot.drive_statistics.recordings", reason="needs a fork with drive statistics")
+  from openpilot.sunnypilot.drive_statistics.link import Statistics
+  import drives as V
+  monkeypatch.setattr(D, "parse_address", C.parse_address); monkeypatch.setattr(L, "STATS_LINES", 2); monkeypatch.setattr(L, "STATS_AGAIN_S", 1)
+  name = lambda n: f"{n:08x}--0123456789"
+  minute = lambda t, **more: {"length": 60., "mono": t, "start": 1.8e9 + t, "gps": True, "clock": 1.8e9, "dist": 1000., "speed": [[x/2, 60., 0, 0] for x in range(120)], "states": [[0., 1]],
+                              "hands": {"steer": [[5., 6.]], "gas": [], "brake": []}, "events": [], "map": [], "roads": [], "track": [], **more}
+  parts = {(n, m): minute(n*10000. + m*60) for n in range(1, 6) for m in range(3)} | {(6, 0): {"failed": True}}
+  s, addr = start(tmp_path); p, c = paired(s, addr)
+  monkeypatch.setattr(s.drives, "_parts", lambda: {name(n): [(m, (n, m), 1, 1.8e9) for k, m in parts if k == n] for n in range(1, 7)} | {"test": [(0, (1, 0), 1, 0.)]})
+  monkeypatch.setattr(s.drives, "_analyst", type("A", (), {"get": staticmethod(parts.get), "stamp": staticmethod(lambda f: 1)}))
+  root, kept = tmp_path/"realdata", R.Recordings(tmp_path/"stats"); (root/f"{name(5)}--0").mkdir(parents=True); (root/f"{name(5)}--0"/"qlog.zst").write_bytes(b"x")
+  kept.add([V.record(name(1), [(0, 1, 1.8e9, parts[1, 0])])])  # only one minute of it is known
+  stats = Statistics(kept, str(root)); d = Device(tmp_path, p); d.stop(); d.link._statistics = stats; d.on = True; d.thread = threading.Thread(target=d.run, daemon=True); d.thread.start()
+  try:
+    until(lambda: (x := page(addr).get("stats")) and x["totals"]["dist"] == 12000)
+    assert {n: x["minutes"] for n, x in kept.lines().items()} == {name(n): 3 for n in range(1, 5)}  # not the one that is still evaluated there, nor an unreadable one
+    now = page(addr)["stats"]; assert now["waiting"] == 1 and now["totals"]["drives"] == 4 and now["totals"]["overrides"]["steer"][0] == 12 and "known" not in now
+    size = kept.file.stat().st_size; time.sleep(1.5); assert kept.file.stat().st_size == size  # nothing twice
+  finally: d.stop()
+  assert "want" in L.Link(tmp_path/"x").says("a", {"about": {}, "answers": []}) and "stats" not in L.Link(tmp_path/"x").says("a", {"about": {}, "answers": []})["want"]  # an older device
+
 def put(s, addr, upload, files):
   return [web(addr, "PUT", f"/api/link/network?upload={upload}&name={n}", b, **{"X-Token": s.token, "Content-Length": str(len(b))})[0] for n, b in files.items()]
 

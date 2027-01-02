@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.11
+
+* **Statistics on the comma:** the comma now keeps its own totals, also after its videos are deleted. Local Link shows them under Status, and this server adds the drives from before. It needs the latest version of the fork.
+
 ## 2027.1.10
 
 * **Local Link:** shows the comma's status and changes its settings from this page. It needs the latest version of the fork and has to be turned on on the comma itself, under additional settings, Developer.

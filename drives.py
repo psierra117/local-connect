@@ -17,6 +17,7 @@ CAMERAS = {"q": "qcamera.ts", "f": "fcamera.hevc", "e": "ecamera.hevc", "d": "dc
 LOG_FILES = ("qlog.zst", "rlog.zst")
 CACHE_BYTES = 3 * 10 ** 9
 NUMBERED = re.compile(r"[0-9a-f]{8}--")
+RECORDING = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}")
 MAX_CLIP_S = 900
 REPEATS = {"curve": 10., "junction": 10., "offer": 5., "limit": 5., "warning": 5., "critical": 5.}
 
@@ -299,6 +300,15 @@ def totals(drive: dict) -> dict:
           "top": round(max((s[1] for s in drive["speed"]), default=0)), "overrides": {k: v[0] for k, v in drive["overrides"].items()}, "disengages": drive["disengages"]}
 
 
+def record(name: str, parts: list[tuple[int, int, float, dict]]) -> dict:
+  """parts: as for combine, but only analysed minutes"""
+  drive, r = combine(parts), Recording([a for *_, a in parts])
+  t = totals(drive)
+  return {"name": name, "minutes": len(parts), "start": round(drive["start"]), **{k: drive[k] for k in ("timed", "length", "dist", "engaged_s", "override_s", "off_s")},
+          **{k: t[k] for k in ("meters", "standing", "speeds", "top")}, **{k: drive[k] for k in ("overrides", "disengages", "alerts")},
+          **{k: None if (v := getattr(r, k)) is None else round(v, 2) for k in ("begin", "end", "gps", "clock")}}
+
+
 def coarse(states: list, length: float, parts: int = 160) -> list:
   """For the narrow band in the list: the most frequent state of each section"""
   out: list = []
@@ -388,6 +398,7 @@ class Drives:
     self._store, self._analyst, self._place = store, analyst, place
     self._recordings: dict[str, tuple[tuple, Recording]] = {}
     self._summaries: dict[tuple, tuple[dict, list]] = {}
+    self._records: dict[str, tuple[tuple, dict | None]] = {}
 
   def _parts(self) -> dict[str, list[tuple[int, Path, int, float]]]:
     with self._store.room:
@@ -442,6 +453,22 @@ class Drives:
 
   def summaries(self) -> list[dict]:
     return [d for d, _, _ in self._all()]
+
+  def records(self, known: dict) -> list[dict]:
+    """One line for each recording, as the device keeps them for its statistics (recordings.py in the fork). Of those with more minutes than
+    it knows, and none of those it still evaluates itself"""
+    out = []
+    for name, found in self._parts().items():
+      if not RECORDING.fullmatch(name) or (name in known and known[name] is None):
+        continue
+      stamp = self._stamp(found)
+      if name not in self._records or self._records[name][0] != stamp:
+        ready = [(n, size, when, a) for n, f, size, when in found if (a := self._analyst.get(f)).get("length")]
+        self._records[name] = stamp, record(name, ready) if ready else None
+      line = self._records[name][1]
+      if line is not None and line["minutes"] > known.get(name, 0):
+        out.append(line)
+    return out
 
   def ways(self) -> dict[str, list]:
     return {d["name"]: way for d, way, _ in self._all() if way}

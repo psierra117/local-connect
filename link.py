@@ -22,6 +22,7 @@ PARTS = ("settings", "backup", "maps")
 SAVE_S = 10
 KEEP_BACKUPS, AUTO_S = 30, 86400
 KEEP_NETWORKS = 5
+STATS_LINES, STATS_AGAIN_S = 500, 600
 MODEL_FILES, OPTIONAL = ("model.json", "detector.onnx", "classifier.onnx", "supplementary.onnx", "text.onnx"), "reference.npz"
 MAX_NETWORK_FILE = 60_000_000
 UPLOAD = re.compile(r"[0-9a-f]{16}")
@@ -61,7 +62,9 @@ def differing(a: dict, b: dict, ignore: tuple = ()) -> list[str]:
 
 
 class Link:
-  def __init__(self, config: Path):
+  def __init__(self, config: Path, records=lambda known: []):
+    """records: lines for the device's statistics, of drives it doesn't know"""
+    self._records = records
     self.folder = config / "link"
     self.backups, self.networks = self.folder / "backups", self.folder / "networks"
     for folder in (self.backups, self.networks):
@@ -77,6 +80,7 @@ class Link:
     self._unsaved, self._saved = False, -1e9
     self._orders: list[dict] = []
     self._answers: dict[str, dict] = {}
+    self._looking, self._looked_up, self._lines = False, -1e9, []  # for the statistics
 
   # *** the device ***
 
@@ -84,7 +88,7 @@ class Link:
     about, answers = message.get("about"), message.get("answers")
     if not isinstance(about, dict) or not isinstance(answers, list):
       raise ValueError
-    names = (*PARTS, *(("tsr",) if about.get("tsr") is True else ()))
+    names = (*PARTS, *(k for k in ("tsr", "stats") if about.get(k) is True))
     with self._changed:
       if first := device != self._device:  # also after this server was started
         self._device, self.state, self._orders = device, {}, []
@@ -106,8 +110,29 @@ class Link:
       if "backup" in news:
         self._back_up_by_itself()
       self._changed.notify_all()
-      return {"orders": [o["order"] for o in orders], "want": [n for n in names if n not in self.state],
+      given = [{"id": secrets.token_hex(8), "do": "stats", "lines": self._lines}] if self._lines else []
+      self._lines = []
+      if "stats" in self.state and not given and ("stats" in news or now - self._looked_up >= STATS_AGAIN_S):
+        self._look_up(device)
+      return {"orders": [o["order"] for o in orders] + given, "want": [n for n in names if n not in self.state],
               "wait": FAST_S if now - self._looked < LOOKED_S else SLOW_S}
+
+  def _look_up(self, device: str) -> None:
+    """Which drives from before are missing in the device's statistics. Takes a while with many, so the device doesn't wait for it"""
+    known = (self.state.get("stats") or {}).get("known")
+    if self._looking or not isinstance(known, dict):
+      return
+    self._looking, self._looked_up = True, time.monotonic()
+
+    def look() -> None:
+      lines: list[dict] = []
+      try:
+        lines = self._records(known)[:STATS_LINES]
+      finally:
+        with self._changed:
+          self._looking = False
+          self._lines = lines if device == self._device else []
+    threading.Thread(target=look, daemon=True).start()
 
   def here(self, device: str) -> None:
     """It is loading a network and doesn't ask meanwhile"""
@@ -149,6 +174,8 @@ class Link:
     with self._changed:
       self._looked = time.monotonic()
       out = {"online": self.online(), "seen": round(self.seen) or None, "about": self.state.get("about"), "tsr": "tsr" in self.state}
+      if not part and (stats := self.state.get("stats")):
+        out["stats"] = {k: stats.get(k) for k in ("totals", "waiting")}
       if part == "backups":
         out["backups"] = self._list_backups()
       elif part == "tsr":

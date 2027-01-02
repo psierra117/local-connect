@@ -46,6 +46,9 @@ class Device:
                  "networks": ["detector", "classifier", "supplementary", "text"], "busy": False,
                  "compiler": {"state": "ready", "times": {"detector": 9.4, "classifier": 1.2, "supplementary": 0.9, "text": 2.1}}}
 
+    self._stats = {"waiting": 2, "known": {}, "totals": {"drives": 148, "dist": 3_412_000, "length": 201_600., "engaged_s": 151_200., "override_s": 9_100., "since": now - 120 * 86400,
+                                                         "overrides": {"steer": [612, 2100.], "gas": [174, 910.], "brake": [96, 240.]}}}
+
   def _items(self) -> dict:
     return {i["key"]: i for g in self._groups for s in g["sections"] for i in s["items"]}
 
@@ -87,9 +90,9 @@ class Device:
                              "compiler": {"state": "ready", "times": {"detector": 9.1, "classifier": 1.2, "supplementary": .9, "text": 2.0}}}
 
   def step(self) -> float:
-    about = {"version": "2027.001.000", "branch": "TSR-MQB", "commit": "0123456ab", "free": 61_400_000_000, "temp": 47, "volt": 12.4, "tsr": True}
+    about = {"version": "2027.001.000", "branch": "TSR-MQB", "commit": "0123456ab", "free": 61_400_000_000, "temp": 47, "volt": 12.4, "tsr": True, "stats": True}
     backup = self._backup()  # also brings the labels up to date
-    answer = self._link.says("demo", {"about": about, "answers": self._answers, "settings": self._groups, "backup": backup, "maps": self._maps, "tsr": self._tsr})
+    answer = self._link.says("demo", {"about": about, "answers": self._answers, "settings": self._groups, "backup": backup, "maps": self._maps, "tsr": self._tsr, "stats": self._stats})
     self._answers = [{"id": o["id"], "ok": True, **self._do(o)} for o in answer["orders"]]
     return 0. if self._answers else answer["wait"]
 

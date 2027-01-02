@@ -1,5 +1,5 @@
 """Both languages need the same texts, and the pages must not use one that is missing"""
-import shutil, subprocess
+import re, shutil, subprocess
 from pathlib import Path
 import pytest
 WEB = Path(__file__).parents[1]/"web"
@@ -14,3 +14,24 @@ for (const [, k] of fs.readFileSync(`${process.argv[1]}/link.js`, "utf8").matchA
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_texts():
   subprocess.run(["node", "--input-type=module", "-e", SCRIPT, str(WEB)], check=True)
+
+def names(text):
+  """Of each object in a script, skipping strings"""
+  stack, out, i = [], [], 0
+  word = re.compile(r"([A-Za-z_]\w*|\d+)\s*:(?!:)")
+  while i < len(text):
+    c = text[i]
+    if c in "\"'`":
+      i += 1
+      while i < len(text) and text[i] != c: i += 2 if text[i] == "\\" else 1
+    elif text.startswith("//", i): i = text.find("\n", i)
+    elif c in "{[(": stack.append([c, []])
+    elif c in "}])": out.append(stack.pop()[1])
+    elif stack and stack[-1][0] == "{" and text[:i].rstrip()[-1:] in ("{", ",") and (m := word.match(text, i)): stack[-1][1].append(m[1]); i = m.end() - 1
+    i += 1
+  return out
+
+def test_no_name_twice():
+  found = names((WEB/"text.js").read_text()); assert max(map(len, found)) > 90
+  assert [n for ns in found for n in set(ns) if ns.count(n) > 1] == []
+  assert names("{a: 1, b: {a: 2}, a: 3}")[-1] == ["a", "b", "a"]

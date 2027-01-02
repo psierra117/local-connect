@@ -914,7 +914,7 @@ class Server(ThreadingHTTPServer):
     self.store = Store(data, min_free, config / "settings.json")
     self.web = {str(f.relative_to(WEB)): f for f in WEB.rglob("*") if f.is_file() and f.suffix in TYPES}
     self.changelog = Changelog(WEB / "CHANGELOG.md")
-    self.link = link.Link(config)
+    self.link = link.Link(config, lambda known: self.drives.records(known))
     self.videos = drives.Videos(config / "cache")
     self.analyst = drives.Analyst(config / "analysis")
     shutil.rmtree(config / "auswertung", ignore_errors=True)  # what an older version analysed, done again

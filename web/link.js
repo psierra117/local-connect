@@ -1,6 +1,6 @@
 // Local Link: status, settings, backups, maps and signs of the device. The device decides what can be changed, this only shows it
 import {T} from "./text.js";
-import {$, esc, icon, clock, date, bytes, num} from "./base.js";
+import {$, esc, icon, clock, date, bytes, num, km, mins} from "./base.js";
 
 const L = T.link, FILES = ["model.json", "detector.onnx", "classifier.onnx", "supplementary.onnx", "text.onnx"], OPTIONAL = "reference.npz";
 const SUBS = {status: "#/link", settings: "#/link/settings", backups: "#/link/backups", maps: "#/link/maps", tsr: "#/link/tsr"};
@@ -19,7 +19,14 @@ const bar = (share, label) => `<div class="usage" role="progressbar" aria-valuem
 function statusPage() {
   const a = state.about; if (!a) return `<div class="card"><h2>${L.never}</h2><ol class="steps">${L.steps.map(s => `<li>${s}</li>`).join("")}</ol></div>`;
   return `<div class="card"><h2>${T.device}</h2>${facts([fact(L.version, esc(a.version)), fact(L.branch, esc(a.branch)), fact(L.commit, esc(a.commit)), fact(L.free, a.free && bytes(a.free)),
-    fact(L.temp, a.temp && `${num(a.temp, 0)} °C`), fact(L.volt, a.volt && `${num(a.volt)} V`)])}</div><p class="soft small">${L.note}</p>`;
+    fact(L.temp, a.temp && `${num(a.temp, 0)} °C`), fact(L.volt, a.volt && `${num(a.volt)} V`)])}</div>${statsCard(state.stats)}<p class="soft small">${L.note}</p>`;
+}
+function statsCard(s) {
+  const t = s?.totals; if (!t) return "";
+  const engaged = t.engaged_s + t.override_s, o = t.overrides;
+  return `<div class="card"><h2>${L.stats}</h2><p class="soft">${L.statsText}</p>${facts([fact(L.drives, num(t.drives, 0)), fact(L.distance, km(t.dist)), fact(L.time, mins(t.length)),
+    fact(L.engaged, t.length ? `${mins(engaged)} · ${Math.round(100 * engaged / t.length)} %` : ""), fact(L.overrides, `${L.hands.map(([k, name]) => `${name} ${num(o[k][0], 0)}`).join(" · ")}`),
+    fact(L.statsSince, t.since && date(t.since, {day: "numeric", month: "short", year: "numeric"}))])}${s.waiting ? note("busy", L.statsWaiting(s.waiting)) : ""}</div>`;
 }
 const choice = (i, c) => `<option value="${i}" ${c.off ? "disabled" : ""}>${esc(c.label)}</option>`;
 function setting(item) {
