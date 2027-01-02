@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.12
+
+* **Your own map:** if you have copied one to the comma, Local Link shows that under Maps, with the time it was loaded, and asks before it is overwritten. It needs the latest version of the fork.
+
 ## 2027.1.11
 
 * **Statistics on the comma:** the comma now keeps its own totals, also after its videos are deleted. Local Link shows them under Status, and this server adds the drives from before. It needs the latest version of the fork.

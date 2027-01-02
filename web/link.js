@@ -52,12 +52,12 @@ function backupsPage() {
 }
 function mapsPage() {
   const d = state.data; if (!d) return empty(L.nothing);
-  const m = d.mapd, newer = m.published && m.loaded && m.published > m.loaded, whole = m.complete || m.busy, share = m.total ? Math.floor(100 * m.done / m.total) : 0;
+  const m = d.mapd, newer = !m.custom && m.published && m.loaded && m.published > m.loaded, whole = m.complete || m.busy, share = m.total ? Math.floor(100 * m.done / m.total) : 0;
   const button = (what, busy, also) => `<div class="tools" style="margin-top:14px"><button class="btn ${what === "mapd" && newer ? "main" : ""}" data-reload="${what}" ${off(busy || also)}>${busy ? L.loading : L.reload}</button></div>`;
   const part = (what, p) => `<div class="card"><h2>${L[what]}</h2><p class="soft">${L[`${what}Text`]}</p>${facts([fact(L.region, esc(p.region)), fact(L.count, p.count === undefined ? "" : num(p.count, 0)), fact(L.loaded, p.loaded && when(p.loaded))])}
     ${!p.on ? note("warn", L.partOff) : p.busy ? note("busy", L.loading) : p.failed ? note("warn", p.loaded ? L.failedKept : L.failed) : p.loaded ? "" : note("warn", L.noneYet)}${button(what, p.busy, !p.on || !m.region)}</div>`;
-  return `<div class="card"><h2>${L.mapd}</h2><p class="soft">${L.mapdText}</p>${facts([fact(L.region, esc(m.region) || L.noRegion), fact(whole ? L.loaded : L.startedAt, when(m.loaded)), fact(L.published, m.region ? when(m.published) : "")])}
-    ${m.busy ? `${note("busy", m.total ? L.mapProgress(m.done, m.total) : L.loading)}${m.total ? bar(share, L.loading) : ""}` : m.failed ? note("warn", L.mapIncomplete) : newer ? note("busy", L.newer) : !m.loaded ? "" : !m.complete ? note("warn", L.maybe) : m.published ? note("good", L.newest) : ""}
+  return `<div class="card"><h2>${L.mapd}</h2><p class="soft">${L.mapdText}</p>${facts([fact(L.region, esc(m.region) || L.noRegion), fact(whole ? L.loaded : L.startedAt, when(m.loaded)), fact(L.mapData, m.custom && m.data ? when(m.data) : ""), fact(L.published, m.region ? when(m.published) : "")])}
+    ${m.busy ? `${note("busy", m.total ? L.mapProgress(m.done, m.total) : L.loading)}${m.total ? bar(share, L.loading) : ""}` : m.failed ? note("warn", L.mapIncomplete) : m.custom ? note("good", L.customMap) : newer ? note("busy", L.newer) : !m.loaded ? "" : !m.complete ? note("warn", L.maybe) : m.published ? note("good", L.newest) : ""}
     ${button("mapd", m.busy, !m.region)}<p class="soft small">${L.mapdNote}</p></div>${part("areas", d.areas)}${part("signs", d.signs)}<p class="soft small">© OpenStreetMap contributors</p>`;
 }
 function tsrPage() {
@@ -144,7 +144,8 @@ function listen() {
     if (b.dataset.set) return change(b.dataset.set, b.getAttribute("aria-checked") !== "true");
     if ("backup" in b.dataset) return send({do: "backup"}, L.backedUp);
     if (b.dataset.restore) return restore(b.dataset.restore);
-    if (b.dataset.reload) { if (b.dataset.reload !== "mapd" || await env.ask(L.reloadTitle, L.reloadText, L.reload)) await send({do: "reload", what: b.dataset.reload}, L.started); return; }
+    if (b.dataset.reload) { const custom = state.data?.mapd?.custom;
+      if (b.dataset.reload !== "mapd" || await env.ask(custom ? L.overwriteTitle : L.reloadTitle, custom ? L.overwriteText : L.reloadText, custom ? L.overwrite : L.reload, custom)) await send({do: "reload", what: b.dataset.reload}, L.started); return; }
     if (b.dataset.network && await env.ask(L.installTitle, L.installText, L.install)) await send({do: "network", network: b.dataset.network}, L.sent);
   }));
   box.addEventListener("change", env.attempt(async e => {
