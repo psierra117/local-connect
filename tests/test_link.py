@@ -151,3 +151,37 @@ def test_networks(tmp_path, monkeypatch):
     assert web(addr, path=f"/v1/link/network?id={n}&name=text.onnx", session=False)[0] == 401
     for q in (f"id={n}&name=info.json", "id=..&name=text.onnx", ""): assert web(addr, path=f"/v1/link/network?{q}", session=False, Authorization="Bearer "+p["key"])[0] == 404
   finally: d.stop()
+
+def package(text, data=1_795_000_000):
+  import io, tarfile
+  name, out = "offline/10/20/10.000000_20.000000_10.250000_20.250000", io.BytesIO(); tile = text.encode() * 99
+  with tarfile.open(fileobj=out, mode="w:gz") as tar:
+    for n, b in (("SHA256SUMS", f"{hashlib.sha256(tile).hexdigest()}  {name}\n".encode()), ("offline/custom.json", json.dumps({"data": data}).encode()), (name, tile)):
+      i = tarfile.TarInfo(n); i.size = len(b); tar.addfile(i, io.BytesIO(b))
+  return out.getvalue(), tile
+
+def test_own_maps(tmp_path, monkeypatch):
+  P = pytest.importorskip("openpilot.sunnypilot.local_link.map_package", reason="needs a fork with maps from here")
+  from openpilot.sunnypilot.mapd import custom_map as M
+  osm = tmp_path/"osm"; monkeypatch.setattr(M.Paths, "mapd_root", lambda: str(osm)); monkeypatch.setattr(P, "SPARE", 0); monkeypatch.setattr(L, "SPARE", 0); monkeypatch.setattr(D, "parse_address", C.parse_address)
+  s, addr = start(tmp_path); p, c = paired(s, addr); d = Device(tmp_path, p)
+  def send(b, **h): r = web(addr, "PUT", "/api/link/map", b, **{"X-Token": s.token, "Content-Length": str(len(b)), **h}); return r[0], r[1]
+  try:
+    until(lambda: (page(addr).get("about") or {}).get("own_map")); data, tile = package("a")
+    assert send(data, **{"X-Token": "wrong"})[0] == 403 and web(addr, "PUT", "/api/link/map", data, session=False)[0] == 401
+    for bad in (b"x", data[:60], b"x"*3_000_000): assert json.loads(send(bad)[1])["error"] == "package" and page(addr, "maps")["packages"] == []
+    status, answer = send(data); name = json.loads(answer)["map"]; assert status == 200 and name == hashlib.sha256(data).hexdigest()[:16]
+    (m,) = page(addr, "maps")["packages"]; assert m["id"] == name and m["data"] == 1_795_000_000 and m["size"] == len(data)
+    assert post(s, addr, "/api/link", do="map", map=name)[1]["ok"]; until(M.ready_folder().exists); M.exchange_maps()
+    assert (osm/"offline/10/20/10.000000_20.000000_10.250000_20.250000").read_bytes() == tile
+    now = until(lambda: (x := page(addr, "maps")["data"]["mapd"]).get("package") and x); assert now["package"] == name and now["custom"]
+    for n in "bcd": assert send(package(n)[0])[0] == 200
+    have = [x["id"] for x in page(addr, "maps")["packages"]]; assert len(have) == 2 and len(list(s.link.maps.iterdir())) == 4 and name not in have
+    for bad in (name, "../x", ""): assert post(s, addr, "/api/link", do="map", map=bad)[1]["error"] == "gone"
+    f = s.link.maps/f"{have[0]}.tar.gz"; f.write_bytes(b"x" * f.stat().st_size); assert post(s, addr, "/api/link", do="map", map=have[0])[1]["ok"]
+    until(lambda: page(addr, "maps")["data"]["install"]["error"] == "package"); assert not M.ready_folder().exists() and M.custom_map()["package"] == name
+    assert web(addr, path=f"/v1/link/map?id={have[1]}", session=False)[0] == 401
+    for q in ("id=..", "id=" + "0"*16, ""): assert web(addr, path=f"/v1/link/map?{q}", session=False, Authorization="Bearer "+p["key"])[0] == 404
+    monkeypatch.setattr(L, "SPARE", 1 << 60); assert json.loads(send(data)[1])["error"] == "space"
+    (s.link.maps/"upload.part").write_bytes(b"1"); L.Link(tmp_path/"a/config"); assert not (s.link.maps/"upload.part").exists()
+  finally: d.stop()

@@ -1,5 +1,5 @@
-"""Local Link: what the device says about itself, what somebody presses on the page, backups of its settings and networks for its
-Traffic Sign Recognition.
+"""Local Link: what the device says about itself, what somebody presses on the page, backups of its settings, networks for its
+Traffic Sign Recognition and maps.
 
 The device asks, this server never connects to it. An order waits some seconds for that and is then forgotten, so nothing happens
 later by surprise. The device checks every order again itself."""
@@ -8,8 +8,10 @@ import json
 import re
 import secrets
 import shutil
+import tarfile
 import threading
 import time
+import zlib
 from pathlib import Path
 
 ONLINE_S = 20  # the device asks at least every 5 s
@@ -25,6 +27,7 @@ KEEP_NETWORKS = 5
 STATS_LINES, STATS_AGAIN_S = 500, 600
 MODEL_FILES, OPTIONAL = ("model.json", "detector.onnx", "classifier.onnx", "supplementary.onnx", "text.onnx"), "reference.npz"
 MAX_NETWORK_FILE = 60_000_000
+KEEP_MAPS, MAX_MAP, MAX_SUMS, SPARE = 2, 3_000_000_000, 10_000_000, 2_000_000_000  # bytes
 UPLOAD = re.compile(r"[0-9a-f]{16}")
 
 
@@ -52,6 +55,23 @@ def network_id(digests: dict[str, str]) -> str:
   return hashlib.sha256("".join(f"{name} {digests[name]}\n" for name in sorted(digests)).encode()).hexdigest()[:16]
 
 
+def about_map(file: Path) -> dict:
+  """The list of tiles comes first, and then from when the data is if the package says so"""
+  try:
+    with tarfile.open(file, "r|gz") as tar:
+      first = tar.next()
+      sums = tar.extractfile(first) if first is not None and first.isreg() and first.name == "SHA256SUMS" and first.size <= MAX_SUMS else None
+      if sums is None or not re.match(rb"[0-9a-f]{64}  offline/", sums.read(80)):
+        raise Problem("package")
+      second = tar.next()
+      about = tar.extractfile(second) if second is not None and second.isreg() and second.name == "offline/custom.json" and second.size < 10_000 else None
+      found = json.loads(about.read()) if about is not None else {}
+  except (tarfile.TarError, zlib.error, ValueError, EOFError, OSError):
+    raise Problem("package") from None
+  data = found.get("data") if isinstance(found, dict) else None
+  return {"data": data if isinstance(data, (int, float)) else None}
+
+
 def differing(a: dict, b: dict, ignore: tuple = ()) -> list[str]:
   """Which settings of two backups aren't the same. Never set and set to the default is the same"""
   def same(key: str) -> bool:
@@ -67,10 +87,13 @@ class Link:
     self._records = records
     self.folder = config / "link"
     self.backups, self.networks = self.folder / "backups", self.folder / "networks"
-    for folder in (self.backups, self.networks):
+    self.maps, self._receiving = self.folder / "maps", threading.Lock()
+    for folder in (self.backups, self.networks, self.maps):
       folder.mkdir(parents=True, exist_ok=True)
     for left in self.networks.glob("*.part"):  # an upload that never ended
       shutil.rmtree(left, ignore_errors=True)
+    for left in self.maps.glob("*.part"):
+      left.unlink()
     self._changed = threading.Condition()
     saved = read(self.folder / "state.json")
     self.state: dict = saved.get("state") or {}  # the last known one, to look at while the device is away
@@ -135,7 +158,7 @@ class Link:
     threading.Thread(target=look, daemon=True).start()
 
   def here(self, device: str) -> None:
-    """It is loading a network and doesn't ask meanwhile"""
+    """It is loading something and may not ask meanwhile"""
     with self._changed:
       if device == self._device:
         self._at, self.seen = time.monotonic(), time.time()
@@ -182,6 +205,8 @@ class Link:
         out |= {"data": self.state.get("tsr"), "networks": self._list_networks()}
       elif part in ("settings", "maps"):
         out["data"] = self.state.get(part)
+        if part == "maps":
+          out["packages"] = self._list_maps()
       return out
 
   def do(self, data: dict) -> dict:
@@ -202,6 +227,12 @@ class Link:
       name = str(data["network"])
       info = self._network(name)
       return self.order({"do": "network", "network": name, "files": info["files"]}, NETWORK_S)
+    if what == "map":
+      name = str(data["map"])
+      if self.map_file(name) is None:
+        raise Problem("gone")
+      info = read(self.maps / f"{name}.json")
+      return self.order({"do": "map", "map": name, "size": info["size"], "sha256": info["sha256"]})
     raise Problem("unknown")
 
   # *** backups ***
@@ -341,3 +372,45 @@ class Link:
         if old != used:  # the one on the device stays
           shutil.rmtree(self.networks / old)
     return name
+
+  # *** maps ***
+
+  def _list_maps(self) -> list[dict]:
+    found = [{"id": f.stem, **read(f)} for f in self.maps.glob("*.json") if self.map_file(f.stem) is not None]
+    return sorted(({k: m.get(k) for k in ("id", "added", "size", "data")} for m in found), key=lambda m: m["added"] or 0, reverse=True)
+
+  def map_file(self, name: str) -> Path | None:
+    path = self.maps / f"{name}.tar.gz"
+    return path if UPLOAD.fullmatch(name) and path.is_file() and "sha256" in read(self.maps / f"{name}.json") else None
+
+  def receive_map(self, length: int, stream) -> str:
+    """Only checks whether it can be one at all, the device checks every tile"""
+    if not 0 < length <= MAX_MAP:
+      raise Problem("package")
+    if shutil.disk_usage(self.maps).free < length + SPARE:
+      raise Problem("space")
+    if not self._receiving.acquire(blocking=False):
+      raise Problem("uploading")
+    part = self.maps / "upload.part"
+    try:
+      digest, left = hashlib.sha256(), length
+      with open(part, "wb") as f:
+        while left > 0:
+          chunk = stream.read(min(1 << 20, left))
+          if not chunk:
+            raise ConnectionError("upload interrupted")
+          digest.update(chunk)
+          f.write(chunk)
+          left -= len(chunk)
+      about = about_map(part)
+      name = digest.hexdigest()[:16]
+      with self._changed:
+        part.replace(self.maps / f"{name}.tar.gz")
+        write(self.maps / f"{name}.json", {"added": round(time.time(), 3), "size": length, "sha256": digest.hexdigest(), **about})
+        for old in self._list_maps()[KEEP_MAPS:]:
+          (self.maps / f"{old['id']}.json").unlink()
+          (self.maps / f"{old['id']}.tar.gz").unlink()
+      return name
+    finally:
+      part.unlink(missing_ok=True)
+      self._receiving.release()

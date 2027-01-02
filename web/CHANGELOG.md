@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.13
+
+* **Upload your own map:** under Maps you can upload a package with your own map and install it on the comma. The comma checks every tile first, the old map is used until everything is right. The last 2 packages stay on this server. It needs the latest version of the fork.
+
 ## 2027.1.12
 
 * **Your own map:** if you have copied one to the comma, Local Link shows that under Maps, with the time it was loaded, and asks before it is overwritten. It needs the latest version of the fork.

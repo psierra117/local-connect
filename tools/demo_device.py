@@ -37,6 +37,7 @@ class Device:
     self._answers: list[dict] = []
     self._maps = {
       "mapd": {"region": "Exampleland", "loaded": now - 20 * 86400, "published": now - 6 * 86400, "busy": False, "total": 42, "done": 42, "failed": False, "complete": True},
+      "install": {"stage": "", "share": 0, "error": ""},
       "areas": {"on": True, "busy": False, "failed": False, "count": 1284, "region": "Exampleland", "loaded": now - 20 * 86400},
       "signs": {"on": True, "busy": False, "failed": False, "count": 90417, "region": "Exampleland", "loaded": now - 20 * 86400}}
     for name, data in model.items():
@@ -90,7 +91,7 @@ class Device:
                              "compiler": {"state": "ready", "times": {"detector": 9.1, "classifier": 1.2, "supplementary": .9, "text": 2.0}}}
 
   def step(self) -> float:
-    about = {"version": "2027.001.000", "branch": "TSR-MQB", "commit": "0123456ab", "free": 61_400_000_000, "temp": 47, "volt": 12.4, "tsr": True, "stats": True}
+    about = {"version": "2027.001.000", "branch": "TSR-MQB", "commit": "0123456ab", "free": 61_400_000_000, "temp": 47, "volt": 12.4, "tsr": True, "stats": True, "own_map": True}
     backup = self._backup()  # also brings the labels up to date
     answer = self._link.says("demo", {"about": about, "answers": self._answers, "settings": self._groups, "backup": backup, "maps": self._maps, "tsr": self._tsr, "stats": self._stats})
     self._answers = [{"id": o["id"], "ok": True, **self._do(o)} for o in answer["orders"]]

@@ -85,7 +85,7 @@ The page can also show the device and change something on it. This is off until 
 * **Status:** version, branch, free space, temperature and voltage.
 * **Settings:** the same ones with the same rules as on the device. Some ask before they change.
 * **Backups:** once a day if something has changed, and with a button. The last 30 stay. Before one is restored, the page shows what differs.
-* **Maps:** from when sunnypilot's map, the secure areas and the signs for junctions are, and loading them again. Only numbers are shown, no places.
+* **Maps:** from when sunnypilot's map, the secure areas and the signs for junctions are, and loading them again. Only numbers are shown, no places. You can also upload your own map there (a `.tar.gz` with the tiles in `offline`, and their SHA-256 in `SHA256SUMS` as its first file) and install it on the device. The last 2 stay on the server, so it needs room for them in `config/`.
 * **TSR:** only with the branch `TSR-MQB`. What is installed, how far compiling is, and new networks. The networks in use stay until the new ones are compiled and checked. The last 5 stay on the server.
 
 It only works while the car is off and the device is in your home Wi-Fi. The device asks the server, nothing listens on the device. Nothing is kept for later: if the device doesn't answer within some seconds, nothing happens.
@@ -108,7 +108,7 @@ The button can't change the container itself. If a version needs that, the page 
 
 * More users can be added under Settings. Everybody has the same rights.
 * Forgot the password? Delete `config/users.json` and restart the server. The page then asks for a new user.
-* `config/` contains users, certificate, pairing, limit, bookmarks, and the backups and networks of Local Link. Keep it. Without it the device has to be paired again.
+* `config/` contains users, certificate, pairing, limit, bookmarks, and the backups, networks and maps of Local Link. Keep it. Without it the device has to be paired again.
 * The server uses HTTPS and passwords, but it's made for the home network. Don't open its port to the internet, use a VPN.
 * Map and place names come from the file on your server, no request goes to a map service.
 * The large videos are HEVC. Not every browser can play them, the small one always works.

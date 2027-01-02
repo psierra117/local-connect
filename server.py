@@ -680,6 +680,12 @@ class Handler(BaseHTTPRequestHandler):
         raise Refuse(404)
       self.server.link.here(self._digest())
       self._send_file(path, "application/octet-stream")
+    elif (method, url.path) == ("GET", "/v1/link/map"):
+      self._device()
+      path = self.server.link.map_file(parse_qs(url.query).get("id", [""])[0])
+      if path is None:
+        raise Refuse(404)
+      self._send_file(path, "application/octet-stream")
     elif url.path == "/v1/file" and method in ("GET", "PUT"):
       path, size, digest, offset, mtime = self._file(url)
       with self.server.store.lock(path):
@@ -746,6 +752,12 @@ class Handler(BaseHTTPRequestHandler):
       except link.Problem:
         raise Refuse(400) from None
       self._json(200, {"ok": True})
+    elif (method, url.path) == ("PUT", "/api/link/map"):
+      self._check_token()
+      try:
+        self._json(200, {"ok": True, "map": self.server.link.receive_map(self._length(), self.rfile)})
+      except link.Problem as e:
+        self._json(400, {"ok": False, "error": str(e)}, Connection="close")
     elif method != "GET":
       raise Refuse(404)
     elif url.path == "/api/status":

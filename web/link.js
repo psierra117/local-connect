@@ -58,7 +58,13 @@ function mapsPage() {
     ${!p.on ? note("warn", L.partOff) : p.busy ? note("busy", L.loading) : p.failed ? note("warn", p.loaded ? L.failedKept : L.failed) : p.loaded ? "" : note("warn", L.noneYet)}${button(what, p.busy, !p.on || !m.region)}</div>`;
   return `<div class="card"><h2>${L.mapd}</h2><p class="soft">${L.mapdText}</p>${facts([fact(L.region, esc(m.region) || L.noRegion), fact(whole ? L.loaded : L.startedAt, when(m.loaded)), fact(L.mapData, m.custom && m.data ? when(m.data) : ""), fact(L.published, m.region ? when(m.published) : "")])}
     ${m.busy ? `${note("busy", m.total ? L.mapProgress(m.done, m.total) : L.loading)}${m.total ? bar(share, L.loading) : ""}` : m.failed ? note("warn", L.mapIncomplete) : m.custom ? note("good", L.customMap) : newer ? note("busy", L.newer) : !m.loaded ? "" : !m.complete ? note("warn", L.maybe) : m.published ? note("good", L.newest) : ""}
-    ${button("mapd", m.busy, !m.region)}<p class="soft small">${L.mapdNote}</p></div>${part("areas", d.areas)}${part("signs", d.signs)}<p class="soft small">© OpenStreetMap contributors</p>`;
+    ${button("mapd", m.busy, !m.region)}<p class="soft small">${L.mapdNote}</p></div>${state.about?.own_map ? ownMap(d) : ""}${part("areas", d.areas)}${part("signs", d.signs)}<p class="soft small">© OpenStreetMap contributors</p>`;
+}
+function ownMap(d) {
+  const i = d.install || {}, busy = !!i.stage || d.mapd.busy, has = d.mapd.package;
+  return `<div class="card"><h2>${L.ownMap}</h2><p class="soft">${L.ownMapText}</p>${i.stage ? `${note("busy", L.stages[i.stage] + (i.stage === "installing" ? "" : ` ${i.share}%`))}${bar(i.share, L.stages[i.stage])}` : i.error ? note("warn", L.mapErrors[i.error] || L.mapErrors.failed) : ""}
+    <div class="tools" style="margin:14px 0 4px"><label class="btn ${working ? "busy" : ""}" tabindex="0">${working && upload ? esc(upload) : L.uploadMap}<input type="file" accept=".gz,.tgz,application/gzip" data-map-file hidden ${working ? "disabled" : ""}></label></div>
+    ${(state.packages || []).map(m => `<div class="userrow"><span>${m.data ? L.dataFrom(when(m.data)) : esc(m.id)}<small class="soft">${L.uploaded(when(m.added))} · ${bytes(m.size)}</small></span>${has === m.id && !busy ? `<span class="tag">${T.installed}</span>` : `<button class="btn" data-map="${esc(m.id)}" ${off(busy)}>${L.install}</button>`}</div>`).join("")}</div>`;
 }
 function tsrPage() {
   const d = state.data; if (!d) return empty(L.nothing);
@@ -137,6 +143,22 @@ async function sendFiles(list) {
   } catch (e) { upload = ""; throw e; } finally { working = false; draw(); }
   await send({do: "save", upload: id}, L.saved);
 }
+// With fetch nobody would know how far it is
+async function sendMap(file) {
+  if (!file) return;
+  working = true; let shown = -1;
+  const show = text => { upload = text; draw(); };
+  try {
+    show(L.uploadingMap(0));
+    await new Promise((done, failed) => {
+      const r = new XMLHttpRequest(); r.open("PUT", "/api/link/map"); r.setRequestHeader("X-Token", env.token()); r.responseType = "json";
+      r.upload.onprogress = e => { const p = Math.floor(100 * e.loaded / e.total); if (p !== shown) { shown = p; show(p < 100 ? L.uploadingMap(p) : L.checkingMap); } };
+      r.onload = () => r.status === 200 ? done() : failed(new Error(L.mapErrors[r.response?.error] || T.error(r.status)));
+      r.onerror = () => failed(new Error(L.mapErrors.transfer)); r.send(file);
+    });
+    env.toast(L.savedMap);
+  } finally { working = false; upload = ""; await load(true).catch(() => {}); }
+}
 function listen() {
   box.addEventListener("click", env.attempt(async e => {
     const b = e.target.closest("button"); if (!b || b.disabled) return;
@@ -146,11 +168,13 @@ function listen() {
     if (b.dataset.restore) return restore(b.dataset.restore);
     if (b.dataset.reload) { const custom = state.data?.mapd?.custom;
       if (b.dataset.reload !== "mapd" || await env.ask(custom ? L.overwriteTitle : L.reloadTitle, custom ? L.overwriteText : L.reloadText, custom ? L.overwrite : L.reload, custom)) await send({do: "reload", what: b.dataset.reload}, L.started); return; }
+    if (b.dataset.map && await env.ask(L.installMapTitle, L.installMapText, L.install)) return send({do: "map", map: b.dataset.map}, L.installsMap);
     if (b.dataset.network && await env.ask(L.installTitle, L.installText, L.install)) await send({do: "network", network: b.dataset.network}, L.sent);
   }));
   box.addEventListener("change", env.attempt(async e => {
     const t = e.target;
     if (t.dataset.choose) { t.blur(); if (+t.value >= 0) await change(t.dataset.choose, allItems().find(i => i.key === t.dataset.choose).choices[+t.value].value); }
+    if ("mapFile" in t.dataset) return sendMap(t.files[0]);
     if ("files" in t.dataset) await sendFiles(t.files);
   }));
   box.addEventListener("input", e => { if (e.target.id === "find") { find = e.target.value; draw(); } });
